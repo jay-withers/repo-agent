@@ -136,6 +136,15 @@ is ci-go (workflows' `go.yml`, job id `test`). CodeQL analyses `go` (autobuilt
 with mise's Go) and `actions`. `cd-terraform` plans on merge and applies only
 when run by hand. `cd-tag` → `cd-publish` deploys when app files changed.
 
+## Decisions not to re-litigate
+
+The rules above are decisions, each with its reasoning in
+[docs/design.md](docs/design.md): the [two-repo
+split](docs/design.md#the-two-repo-split), [`command`](docs/design.md#the-command-decision--do-not-undo-this),
+[`make deploy` as az cli](docs/design.md#make-deploy-is-az-cli-not-terraform-apply)
+and the [Go port](docs/design.md#the-go-port). Read them before a review
+proposes undoing one.
+
 ## Testing
 
 `make test`. Tests never touch the network or Azure:
