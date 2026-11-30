@@ -52,9 +52,11 @@ COPY --from=builder /out/repoagent /usr/local/bin/repoagent
 # reads only this file.
 USER 10001
 
-# No EXPOSE and no HEALTHCHECK: this image serves nothing. It is a job that runs
-# to completion, and a healthcheck on a process with no listener would only ever
-# report unhealthy.
+# No EXPOSE, and HEALTHCHECK NONE: this image serves nothing. It is a job that
+# runs to completion, and a healthcheck on a process with no listener would
+# only ever report unhealthy. NONE says so explicitly, so nobody wonders
+# whether one was forgotten, and turns off any a base image sets.
+HEALTHCHECK NONE
 
 # **This ENTRYPOINT is the single source of truth for the executable's name.**
 # Terraform deliberately sets no `command` on the job — it sets `args` only — so

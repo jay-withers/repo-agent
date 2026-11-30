@@ -32,6 +32,7 @@ make run       # repoagent render: scans real GitHub, prints the digest, sends n
 make validate  # terraform init -backend=false + validate
 make deploy IMAGE_TAG=vX.Y.Z
 make state     # print what the scan remembers between runs
+make url       # says there's none: it's a job with no ingress
 ```
 
 `make` with no target lists the rest.
