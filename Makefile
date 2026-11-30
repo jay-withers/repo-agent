@@ -10,7 +10,7 @@ IMAGE_TAG_EXPLICIT := $(filter-out file,$(origin IMAGE_TAG))
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test typecheck run build push deploy deployed-tag smoke start logs state init fmt validate plan apply secrets
+.PHONY: help install lint test typecheck run url build push deploy deployed-tag smoke start logs state init fmt validate plan apply secrets
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -42,6 +42,9 @@ lint: ## Run every pre-commit hook against every file
 # internal/settings reads env first, so no Azure is involved.
 run: ## Scan and print the digest locally, sending no email
 	go run ./cmd/repoagent render
+
+url: ## Print the app's URL (it has none: it's a scheduled job)
+	@echo "repo-agent has no URL: it runs as a Container Apps job with no ingress. make logs shows its last run."
 
 build: ## Build the image for linux/amd64 (set IMAGE_TAG, defaults to the git SHA)
 	docker buildx build --platform linux/amd64 --load \
