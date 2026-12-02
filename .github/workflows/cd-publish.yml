@@ -1,4 +1,5 @@
 name: cd-publish
+run-name: ${{ inputs.version }}
 
 # Publishes the image to GHCR for a given tag, then deploys it to dev. Invoked by cd-tag after a version
 # bump, or manually to (re)publish an existing tag.
