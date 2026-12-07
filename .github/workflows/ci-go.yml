@@ -27,7 +27,7 @@ jobs:
   # a path filter never reports, which blocks a pull request rather than
   # passing it.
   test:
-    uses: jay-withers/workflows/.github/workflows/go.yml@db4b8713dc9d20793f5f205e28b2968cf2801cae # v1.42.1
+    uses: jay-withers/workflows/.github/workflows/go.yml@724fd624a4482148fc6273ca51ae41b7ae107b4c # v1.42.4
     with:
       coverage: true
       # Both floors fail the check: the total, so the module can't slip, and
