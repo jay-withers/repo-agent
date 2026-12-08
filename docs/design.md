@@ -310,9 +310,9 @@ lacks. Both images are digest-pinned. The binary is
 `/usr/local/bin/repoagent`, so `ENTRYPOINT ["repoagent"]` resolves on `PATH`
 as the console script did.
 
-Dockerfiles are linted by the local `scripts/hadolint.sh`, **not** the upstream
-`hadolint-docker` hook — that one calls `docker system info` and buries an
-unreachable daemon in a wall of JSON; the wrapper says what is wrong instead.
+Dockerfiles are linted by the hadolint binary pinned in `mise.toml` (the
+upstream hook's `id: hadolint`), **not** through Docker, so linting needs no
+daemon and works inside Claude Code's Bash sandbox.
 
 **QEMU emulation swallowed the Python image's logging.** An amd64 image run
 under emulation on arm64 exited 1 with **zero bytes** on both streams; the same
