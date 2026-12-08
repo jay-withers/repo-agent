@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: jay-withers/workflows/.github/workflows/terraform.yml@724fd624a4482148fc6273ca51ae41b7ae107b4c # v1.42.4
+    uses: jay-withers/workflows/.github/workflows/terraform.yml@749fac843a799004310d73bd08b6d663046ad08e # v1.42.5
 
   # Plans dev against Azure using GitHub OIDC, through the shared
   # terraform-deploy.yml, which also posts the plan as a PR comment (edited in
@@ -58,7 +58,7 @@ jobs:
       id-token: write
       contents: read
       pull-requests: write # the plan comment
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@724fd624a4482148fc6273ca51ae41b7ae107b4c # v1.42.4
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@749fac843a799004310d73bd08b6d663046ad08e # v1.42.5
     with:
       environment: dev
 
