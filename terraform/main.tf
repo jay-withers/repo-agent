@@ -4,24 +4,7 @@
 #
 # Everything this project owns is in its own resource group with its own Key
 # Vault and its own identity, so a secret here is readable by nothing else on
-# the platform.
-module "naming" {
-  # checkov:skip=CKV_TF_1: Terraform Registry module pinned by semver
-  # (version below), not a git source — there's no commit hash to pin.
-  source  = "Azure/naming/azurerm"
-  version = "~> 0.4"
-  suffix  = [var.project_name, var.environment]
-}
-
-# Its own instance so the job's name carries the workload, matching the
-# convention the platform's job-failure alert expects
-# (caj-<project>-<env>-<workload>).
-module "naming_scan" {
-  # checkov:skip=CKV_TF_1: Terraform Registry module pinned by semver.
-  source  = "Azure/naming/azurerm"
-  version = "~> 0.4"
-  suffix  = [var.project_name, var.environment, "scan"]
-}
+# the platform. Names are in locals.naming.tf.
 
 # The resource group is github-repos' (`create_resource_groups`), which
 # imported the one this config's first apply made, and grants the pipeline

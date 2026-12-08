@@ -1,5 +1,5 @@
 variable "project_name" {
-  description = "Project name included in every resource name. Lowercase only (container app jobs reject uppercase), and short enough that `caj-<project>-<env>-scan` fits the 32 characters container app jobs allow — the naming module truncates silently rather than failing. Changing this is also how to resolve a clash on the globally unique Key Vault name."
+  description = "Project name included in every resource name. Lowercase only (container app jobs reject uppercase), and short enough that `caj-<project>-<env>-scan` fits the 32 characters container app jobs allow — the name is cut silently rather than refused (locals.naming.tf). Changing this is also how to resolve a clash on the globally unique Key Vault name."
   type        = string
   default     = "repoagent"
 
