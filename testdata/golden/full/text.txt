@@ -1,3 +1,5 @@
+DeepSeek balance is $0.42: triage stops when it runs out. Top it up.
+
 Scanned 6 repositories.
 
 alpha's deploy failed: fix the release, then unblock the <DIRTY> lock-file PR.

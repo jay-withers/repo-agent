@@ -183,6 +183,17 @@ references `github.event.pull_request.head`. A bare `pull_request_target` is
 legitimate (labelling, commenting). Running the author's code with the base
 repository's secrets is not.
 
+`workflows.outdated_shared_workflows` compares each repository's pins to
+`SHARED_WORKFLOWS_REPO` (default `jay-withers/workflows`) with that
+repository's latest release, which the detail query already fetched: the scan
+attaches it to every snapshot after the merge, as it attaches the catalogue, so
+the check stays pure. Only SHA pins carrying a `# vX.Y.Z` comment count, the
+oldest decides, and the finding names the workflows holding it. **Patch lag is
+silent**: Renovate moves these pins every week, so a patch behind is just
+Monday. A minor behind is low, a major medium. Silent when the latest release
+is unknown (the shared repository was not scanned or has none), when nothing
+is pinned, and on the shared repository itself.
+
 `container.*` reads the **root `Dockerfile` only**, because that is the only
 one fetched. Most of the estate passes both checks already, so they guard
 against regressions in repositories that did not start from the template.
@@ -216,6 +227,25 @@ closes it). Creating any of them emails the owner once, and the digest is the we
   silent. `/issues` lists pull requests too; `parse.issues` drops them.
 - `OpenIssues` is a tri-state like `CodeScanningAlerts`: nil (no
   permission, or the request failed) must never read as "no failed deploys".
+
+### Failing on main without an issue
+
+`delivery.failing_on_main` (medium) covers the failures the label issues do
+not: a CI or tag workflow that went red on the default branch and opened
+nothing. The scan reads one page of runs per repository over REST
+(`GET /repos/{r}/actions/runs?branch=<default>&per_page=50`), gated on the
+App's **Actions** permission like the reads above, and `RunsOnMain` is a
+tri-state: nil stays silent.
+
+- **Each workflow's latest *finished* run decides.** Runs come newest first;
+  cancelled, skipped and in-progress runs are passed over, so a cancelled
+  re-run does not hide a failure, and only `failure` counts as red
+  (`timed_out` and `startup_failure` are not read as failures).
+- The age is how long it has been red: back to the oldest failure after the
+  workflow's last success on the page, so a fifty-run page caps it.
+- **Silent while a `deploy-failed` or `build-failed` issue is open** on the
+  repository: those checks already report it, and one failure should be one
+  finding.
 
 ## Renovate PRs that cannot merge
 

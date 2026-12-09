@@ -36,7 +36,8 @@ func writeDotenv(t *testing.T, text string) {
 func TestDefaults(t *testing.T) {
 	isolate(t)
 	s := Get()
-	if s.DeepSeekModel != "deepseek-flash" || s.GitHubAPIURL != "https://api.github.com" || s.CatalogueRepo != "jay-withers/github-repos" {
+	if s.DeepSeekModel != "deepseek-flash" || s.GitHubAPIURL != "https://api.github.com" || s.CatalogueRepo != "jay-withers/github-repos" ||
+		s.SharedWorkflowsRepo != "jay-withers/workflows" {
 		t.Errorf("defaults: %+v", s)
 	}
 	if !s.IgnoredTopics()["no-scan"] || !s.IgnoredTopics()["tutorial"] || len(s.IgnoredTopics()) != 2 {

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -204,5 +205,57 @@ func TestParseFreezeRulesKeepsOnlyDisabledFreezeRules(t *testing.T) {
 	}
 	if ParseFreezeRules("not json") != nil || ParseFreezeRules(`{"packageRules": "x"}`) != nil {
 		t.Error("junk is nothing")
+	}
+}
+
+func TestParseRunsReadsTheFieldsTheCheckNeedsAndKeepsNilAsNil(t *testing.T) {
+	if ParseRuns(nil) != nil {
+		t.Error("unread is could-not-tell")
+	}
+	var page []any
+	if err := json.Unmarshal([]byte(`[
+		{"id": 1, "name": "ci-go", "head_branch": "main", "status": "completed", "conclusion": "failure",
+		 "created_at": "2026-12-01T10:00:00Z", "html_url": "https://github.com/o/a/actions/runs/1"},
+		{"id": 2, "name": "cd-tag", "status": "in_progress", "conclusion": null,
+		 "created_at": "2026-11-30T10:00:00Z", "html_url": "https://github.com/o/a/actions/runs/2"},
+		"not a run"
+	]`), &page); err != nil {
+		t.Fatal(err)
+	}
+	runs := ParseRuns(page)
+	if runs == nil || len(*runs) != 2 {
+		t.Fatalf("got %+v", runs)
+	}
+	first, second := (*runs)[0], (*runs)[1]
+	if first.Workflow != "ci-go" || first.Conclusion != "failure" || first.CreatedAt == nil ||
+		first.URL != "https://github.com/o/a/actions/runs/1" || second.Conclusion != "" {
+		t.Errorf("got %+v", *runs)
+	}
+	if empty := ParseRuns([]any{}); empty == nil || len(*empty) != 0 {
+		t.Error("an empty page is a claim")
+	}
+}
+
+func TestMergeDetailKeepsTheNewestReleasesInOrder(t *testing.T) {
+	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{
+		"releases": map[string]any{"nodes": []any{
+			map[string]any{"tagName": "v2", "publishedAt": "2026-12-02T00:00:00Z", "url": "https://github.com/o/a/releases/tag/v2"},
+			map[string]any{"tagName": "v1", "publishedAt": nil, "url": "https://github.com/o/a/releases/tag/v1"},
+		}},
+	})
+	if len(s.Releases) != 2 || s.Releases[0].Tag != "v2" || s.Releases[0].PublishedAt == nil ||
+		s.Releases[0].URL != "https://github.com/o/a/releases/tag/v2" || s.Releases[1].PublishedAt != nil {
+		t.Errorf("got %+v", s.Releases)
+	}
+	if *s.LastRelease != "v2" {
+		t.Error("the newest is still the last release")
+	}
+}
+
+func TestDetailQueryAsksForTheNewestFiveReleasesWithTheirURL(t *testing.T) {
+	query, _ := DetailQuery([]string{"o/a"})
+	if !strings.Contains(query, "releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC})") ||
+		!strings.Contains(query, "nodes { tagName publishedAt url }") {
+		t.Error(query)
 	}
 }

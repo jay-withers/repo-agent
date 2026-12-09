@@ -31,7 +31,8 @@ once, on a dependency PR nobody reads closely.
 
 1. **Fetch** — the REST installation list, then one batched GraphQL query for
    the Renovate config, README, Dockerfile, workflow files, open pull requests,
-   branches and latest release of each repository.
+   branches and newest releases of each repository, and one REST page of
+   recent workflow runs on each default branch.
 2. **Check** — pure functions turn each snapshot into findings. Everything
    the digest reports as fact is established here.
 3. **Triage** — DeepSeek orders those findings and writes a short paragraph of
@@ -41,6 +42,10 @@ once, on a dependency PR nobody reads closely.
 Stage 3 is the only one that can be skipped. No `DEEPSEEK-API-KEY`, or a failed
 call, and the digest goes out with its findings in severity order and no
 commentary.
+
+Under the findings, **Shipped this week** lists the releases each repository
+published in the seven days before the run. It is reported fact, like the
+repository list: never sent to the model, never counted, never saved.
 
 Every digest ends with what the commentary cost and what is left to pay for the
 next one:
@@ -54,7 +59,8 @@ The cost carries a `~` because it is computed from a price table maintained by
 hand and will go stale; the balance comes from DeepSeek's own endpoint and does
 not. The balance is the one worth watching — a job that quietly stops triaging
 on an empty account is exactly the kind of silent failure this agent exists to
-catch elsewhere.
+catch elsewhere. Below $1 the digest opens with a line saying so; the subject
+stays as it is.
 
 ### What it checks
 
@@ -69,6 +75,7 @@ catch elsewhere.
 | `delivery.build_failed` | high | Open `build-failed` issues: a scheduled build of main failed (doesn't build, or Trivy's gate), so every PR's `container-build` fails until it's fixed (needs the Issues permission) |
 | `renovate.blocked_prs` | high | Renovate PRs BLOCKED (a required check failing) or DIRTY (conflicts) for 5+ days, named: auto-merge will never take them |
 | `delivery.terraform_pending` | medium | Open `terraform-pending` issues: Terraform changes on main waiting for a manual `cd-terraform` run (needs the Issues permission) |
+| `delivery.failing_on_main` | medium | A workflow's latest finished run on the default branch failed, named with how many days it has been red; cancelled, skipped and running runs are passed over, and it stays silent where a `deploy-failed` or `build-failed` issue already reports the repo (needs the Actions permission) |
 | `delivery.deploy_pending` | medium | Open `deploy-pending` issues: a release held from deploying (merged by a person, or carrying a major update) until `cd-publish` is run with its tag (needs the Issues permission) |
 | `renovate.stalled_prs` | medium/high | Updates not being merged, or a backlog nearing `prConcurrentLimit` |
 | `renovate.never_opened_a_pr` | high | Onboarded but never activated: no update has ever landed |
@@ -91,6 +98,7 @@ catch elsewhere.
 | `security.open_code_scanning_alerts` | high/medium/low | Open code scanning alerts (CodeQL, and Trivy's image findings), graded by the worst; silent where code scanning has never run or the App lacks the permission |
 | `workflows.unpinned_actions` | high | Third-party action referenced by a mutable tag |
 | `workflows.unpinned_first_party_actions` | low | GitHub-owned action on a tag |
+| `workflows.outdated_shared_workflows` | low/medium | The oldest SHA pin to `jay-withers/workflows` (by its `# vX.Y.Z` comment) is a minor or more behind that repo's latest release; medium when a major behind. Patch lag is silent |
 | `workflows.retired_runners` | medium | Runner image GitHub has withdrawn or will |
 | `workflows.unscoped_token` | medium | No `permissions:` at the top or on every job, so the token takes the repo default |
 | `workflows.pull_request_target_checkout` | high | `pull_request_target` workflow handling the PR's own head |
@@ -247,8 +255,8 @@ needs no diary entry to rotate.
 Create it under your account with these **read-only** permissions — Metadata,
 Contents, Issues, Pull requests, Checks, Actions, Administration, Code scanning
 alerts — and install it on **all repositories**, so a new repo is covered without
-a config change. Code scanning alerts and Issues are optional: without them the code scanning and delivery checks are
-silent and nothing else changes.
+a config change. Code scanning alerts, Issues and Actions are optional: without them the code scanning, delivery and
+failing-on-main checks are silent and nothing else changes.
 
 Then record the App ID and download the private key. The installation ID is
 **not** configured: it is looked up from the App's own credentials, which is one

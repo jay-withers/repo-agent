@@ -341,6 +341,7 @@ func withBalance(client *http.Client, usage model.TriageUsage, key string) model
 			balance = pyNumber(v)
 		}
 		if f, err := strconv.ParseFloat(balance, 64); err == nil && f < LowBalanceUSD {
+			usage.LowBalance = true
 			log.Warn(fmt.Sprintf("DeepSeek balance is $%s — triage will stop when it runs out", balance))
 		}
 		usage.BalanceUSD = &balance

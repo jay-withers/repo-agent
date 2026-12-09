@@ -41,6 +41,8 @@ type Settings struct {
 	// The shared Renovate preset whose "Freeze" rules renovate.freeze_in_place reports.
 	FreezeRepo string
 	FreezePath string
+	// The reusable workflows every repository calls; workflows.outdated_shared_workflows compares pins with its latest release.
+	SharedWorkflowsRepo string
 	// Empty switches history off.
 	StateContainerURL string
 	DigestEmailFrom   string
@@ -92,22 +94,23 @@ func Get() Settings {
 			return fallback
 		}
 		cached = &Settings{
-			Environment:        get("ENVIRONMENT", "dev"),
-			KeyVaultURI:        get("KEY_VAULT_URI", ""),
-			AzureClientID:      get("AZURE_CLIENT_ID", ""),
-			AzureKeyVaultToken: get("AZURE_KEYVAULT_TOKEN", ""),
-			GitHubAPIURL:       get("GITHUB_API_URL", "https://api.github.com"),
-			GitHubGraphQLURL:   get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql"),
-			DeepSeekAPIURL:     get("DEEPSEEK_API_URL", "https://api.deepseek.com"),
-			DeepSeekModel:      get("DEEPSEEK_MODEL", "deepseek-flash"),
-			IgnoreTopics:       get("IGNORE_TOPICS", "no-scan,tutorial"),
-			CatalogueRepo:      get("CATALOGUE_REPO", "jay-withers/github-repos"),
-			CataloguePath:      get("CATALOGUE_PATH", "terraform/terraform.tfvars"),
-			FreezeRepo:         get("FREEZE_REPO", "jay-withers/renovate"),
-			FreezePath:         get("FREEZE_PATH", "terraform.json"),
-			StateContainerURL:  get("STATE_CONTAINER_URL", ""),
-			DigestEmailFrom:    get("DIGEST_EMAIL_FROM", "repo-agent <onboarding@resend.dev>"),
-			LogLevel:           get("LOG_LEVEL", "INFO"),
+			Environment:         get("ENVIRONMENT", "dev"),
+			KeyVaultURI:         get("KEY_VAULT_URI", ""),
+			AzureClientID:       get("AZURE_CLIENT_ID", ""),
+			AzureKeyVaultToken:  get("AZURE_KEYVAULT_TOKEN", ""),
+			GitHubAPIURL:        get("GITHUB_API_URL", "https://api.github.com"),
+			GitHubGraphQLURL:    get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql"),
+			DeepSeekAPIURL:      get("DEEPSEEK_API_URL", "https://api.deepseek.com"),
+			DeepSeekModel:       get("DEEPSEEK_MODEL", "deepseek-flash"),
+			IgnoreTopics:        get("IGNORE_TOPICS", "no-scan,tutorial"),
+			CatalogueRepo:       get("CATALOGUE_REPO", "jay-withers/github-repos"),
+			CataloguePath:       get("CATALOGUE_PATH", "terraform/terraform.tfvars"),
+			FreezeRepo:          get("FREEZE_REPO", "jay-withers/renovate"),
+			FreezePath:          get("FREEZE_PATH", "terraform.json"),
+			SharedWorkflowsRepo: get("SHARED_WORKFLOWS_REPO", "jay-withers/workflows"),
+			StateContainerURL:   get("STATE_CONTAINER_URL", ""),
+			DigestEmailFrom:     get("DIGEST_EMAIL_FROM", "repo-agent <onboarding@resend.dev>"),
+			LogLevel:            get("LOG_LEVEL", "INFO"),
 		}
 	}
 	return *cached

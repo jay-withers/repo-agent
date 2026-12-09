@@ -2,8 +2,10 @@ package github
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -136,8 +138,8 @@ const repoFragment = `
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt }
+    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url }
     }
   }
 `
@@ -202,14 +204,17 @@ func RepoDetails(client *http.Client, fullNames []string) (map[string]map[string
 	return details, nil
 }
 
-// The App permissions GitHub calls "Code scanning alerts" and "Issues".
+// The App permissions GitHub calls "Code scanning alerts", "Issues" and "Actions".
 const (
 	CodeScanningPermission = "security_events"
 	IssuesPermission       = "issues"
+	ActionsPermission      = "actions"
 )
 
 // perRepo maps a repository whose page could not be read to nil ("could not tell").
-func perRepo(client *http.Client, fullNames []string, permission, path, logMissing, logFailed string) (map[string][]any, error) {
+// page says where each repository's page is; items finds the list in the reply.
+func perRepo(client *http.Client, fullNames []string, permission, logMissing, logFailed string,
+	page func(fullName string) (string, fetch.Params), items func(raw any) ([]any, bool)) (map[string][]any, error) {
 	ok, err := Permitted(client, permission)
 	if err != nil {
 		return nil, err
@@ -224,39 +229,67 @@ func perRepo(client *http.Client, fullNames []string, permission, path, logMissi
 		if err != nil {
 			return nil, err
 		}
-		raw, err := fetch.GetJSON(client, fmt.Sprintf("%s/repos/%s/%s", settings.Get().GitHubAPIURL, fullName, path), headers,
-			fetch.Params{{"state", "open"}, {"per_page", strconv.Itoa(PageSize)}})
+		path, params := page(fullName)
+		raw, err := fetch.GetJSON(client, fmt.Sprintf("%s/repos/%s/%s", settings.Get().GitHubAPIURL, fullName, path), headers, params)
 		if err != nil {
 			// Info: a 404 from a repository that never ran a scanner is normal.
 			clientLog.Info(fmt.Sprintf(logFailed, fullName, err))
 			out[fullName] = nil
 			continue
 		}
-		page, isList := raw.([]any)
+		list, isList := items(raw)
 		if !isList {
 			out[fullName] = nil
 			continue
 		}
-		if page == nil {
-			page = []any{}
+		if list == nil {
+			list = []any{}
 		}
-		out[fullName] = page
+		out[fullName] = list
 	}
 	return out, nil
 }
 
+func openPage(path string) func(string) (string, fetch.Params) {
+	return func(string) (string, fetch.Params) {
+		return path, fetch.Params{{"state", "open"}, {"per_page", strconv.Itoa(PageSize)}}
+	}
+}
+
+func asList(raw any) ([]any, bool) {
+	list, ok := raw.([]any)
+	return list, ok
+}
+
 // CodeScanningAlerts is one page of open alerts per repository.
 func CodeScanningAlerts(client *http.Client, fullNames []string) (map[string][]any, error) {
-	return perRepo(client, fullNames, CodeScanningPermission, "code-scanning/alerts",
+	return perRepo(client, fullNames, CodeScanningPermission,
 		"App lacks the security_events permission; not reading code scanning alerts",
-		"no code scanning alerts for %s: %s")
+		"no code scanning alerts for %s: %s", openPage("code-scanning/alerts"), asList)
 }
 
 // OpenIssues is one page of open issues per repository; parse drops pull requests.
 func OpenIssues(client *http.Client, fullNames []string) (map[string][]any, error) {
-	return perRepo(client, fullNames, IssuesPermission, "issues",
+	return perRepo(client, fullNames, IssuesPermission,
 		"App lacks the issues permission; not reading issues",
-		"issues unavailable for %s: %s")
+		"issues unavailable for %s: %s", openPage("issues"), asList)
+}
+
+// RunsPage is the newest runs read per repository: enough to find each workflow's latest.
+const RunsPage = 50
+
+// LatestRuns is one page of each repository's newest runs on its default branch.
+func LatestRuns(client *http.Client, defaultBranches map[string]string) (map[string][]any, error) {
+	page := func(fullName string) (string, fetch.Params) {
+		return "actions/runs", fetch.Params{{"branch", defaultBranches[fullName]}, {"per_page", strconv.Itoa(RunsPage)}}
+	}
+	runs := func(raw any) ([]any, bool) {
+		list, ok := jv.Obj(raw)["workflow_runs"].([]any)
+		return list, ok
+	}
+	return perRepo(client, slices.Sorted(maps.Keys(defaultBranches)), ActionsPermission,
+		"App lacks the actions permission; not reading workflow runs",
+		"workflow runs unavailable for %s: %s", page, runs)
 }
 
 // CatalogueEntry is what the catalogue's ruleset enforces on one repository.

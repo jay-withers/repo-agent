@@ -97,6 +97,18 @@ func TestTriageReordersButNeverDrops(t *testing.T) {
 	}
 }
 
+func TestALowBalanceIsFlagged(t *testing.T) {
+	for balance, low := range map[string]bool{"0.42": true, "0.99": true, "1.00": false, "12.5": false, "n/a": false} {
+		isolate(t, "sk")
+		ds := &deepseek{content: `{}`,
+			balance: map[string]any{"balance_infos": []any{map[string]any{"currency": "USD", "total_balance": balance}}}}
+		out, _ := Triage(&http.Client{Transport: ds}, findings, repos)
+		if out.Usage == nil || out.Usage.LowBalance != low {
+			t.Errorf("$%s: usage %+v, want low=%v", balance, out.Usage, low)
+		}
+	}
+}
+
 func TestTriageFailureKeepsTheFindings(t *testing.T) {
 	cases := map[string]*deepseek{
 		"truncated":   {content: "{", finish: "length"},
