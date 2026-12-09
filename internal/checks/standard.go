@@ -183,18 +183,21 @@ func checkRenovateExtends(text string) []drift {
 		return nil
 	}
 	const preset = "github>jay-withers/renovate"
-	// Python's `in`: membership of a list, a substring of a string.
+	// Python's `in`, which factory uses: an element, a substring or a key. Any
+	// other type raises there, so it is silent here.
+	found := false
 	switch extends := config["extends"].(type) {
-	case []any:
-		if slices.Contains(extends, any(preset)) {
-			return nil
-		}
-	case string:
-		if strings.Contains(extends, preset) {
-			return nil
-		}
 	case nil:
+	case []any:
+		found = slices.Contains(extends, any(preset))
+	case string:
+		found = strings.Contains(extends, preset)
+	case map[string]any:
+		_, found = extends[preset]
 	default:
+		return nil
+	}
+	if found {
 		return nil
 	}
 	return []drift{{"renovate-extends", "doesn't extend github>jay-withers/renovate"}}

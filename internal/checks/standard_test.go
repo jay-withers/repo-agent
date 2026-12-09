@@ -424,7 +424,8 @@ func TestStandardRenovateExtendsReadsAsPythonsIn(t *testing.T) {
 	cases := map[string]bool{
 		`{"extends": "github>jay-withers/renovate#v1"}`: false,
 		`{"extends": "config:recommended"}`:             true,
-		`{"extends": {"a": 1}}`:                         false,
+		`{"extends": {"a": 1}}`:                         true,
+		`{"extends": 3}`:                                false,
 		`[]`:                                            false,
 	}
 	for text, broken := range cases {
