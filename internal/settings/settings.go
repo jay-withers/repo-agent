@@ -41,7 +41,7 @@ type Settings struct {
 	// The shared Renovate preset whose "Freeze" rules renovate.freeze_in_place reports.
 	FreezeRepo string
 	FreezePath string
-	// The reusable workflows every repository calls; workflows.outdated_shared_workflows compares pins with its latest release.
+	// The reusable workflows repository whose latest release pins are compared with.
 	SharedWorkflowsRepo string
 	// Empty switches history off.
 	StateContainerURL string

@@ -185,15 +185,16 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 	s.RenovatePREver = renovatePREver(detail, s.OpenPRs)
 	s.MergedPRs = mergedPRs(detail["mergedPullRequests"])
 
+	releases := jv.List(jv.Obj(detail["releases"])["nodes"])
 	s.Releases = nil
-	for _, n := range jv.List(jv.Obj(detail["releases"])["nodes"]) {
+	for _, n := range releases {
 		node := jv.Obj(n)
 		s.Releases = append(s.Releases, model.Release{
 			Tag: jv.Str(node, "tagName"), PublishedAt: Timestamp(node["publishedAt"]), URL: jv.Str(node, "url"),
 		})
 	}
 	release := map[string]any{}
-	if releases := jv.List(jv.Obj(detail["releases"])["nodes"]); len(releases) > 0 {
+	if len(releases) > 0 {
 		release = jv.Obj(releases[0])
 	}
 	s.LastRelease = jv.StrPtr(release, "tagName")
