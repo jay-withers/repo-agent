@@ -76,8 +76,7 @@ func Stale(s model.RepoSnapshot) []model.Finding {
 			"it from every check here; if it is not, it needs attention.", *age), s.URL, age)
 }
 
-// AbandonedPRs: human pull requests idle for weeks. Renovate's are
-// stalled_prs' business.
+// AbandonedPRs: human pull requests idle for weeks; Renovate's are StalledPRs'.
 func AbandonedPRs(s model.RepoSnapshot) []model.Finding {
 	type aged struct {
 		age int
@@ -156,8 +155,7 @@ func StaleBranches(s model.RepoSnapshot) []model.Finding {
 	if len(found) == 0 {
 		return nil
 	}
-	// Python's sort(reverse=True) on (age, name): age descending, then name
-	// descending.
+	// Age descending, then name descending, as Python's sort(reverse=True).
 	sort.SliceStable(found, func(i, j int) bool {
 		if found[i].age != found[j].age {
 			return found[i].age > found[j].age

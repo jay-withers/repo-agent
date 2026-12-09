@@ -27,8 +27,7 @@ var retiredRunnerImages = map[string]bool{
 	"windows-2016": true, "windows-2019": true,
 }
 
-// firstPartyOwners still move their tags, but under a different trust
-// model, so they are reported lower rather than ignored.
+// firstPartyOwners still move their tags, so they are reported lower rather than ignored.
 var firstPartyOwners = map[string]bool{"actions": true, "github": true}
 
 func workflowsURL(s model.RepoSnapshot) string {
@@ -119,8 +118,7 @@ func RetiredRunners(s model.RepoSnapshot) []model.Finding {
 			"sets, and every workflow asking for it fails that morning.", workflowsURL(s), nil)
 }
 
-// UnscopedToken: workflows leaving GITHUB_TOKEN at the repository default.
-// Scoped at the top of the file, or on every job, both count; a workflow
+// UnscopedToken: workflows leaving GITHUB_TOKEN at the repository default. A workflow
 // triggered only by workflow_call is its caller's business.
 func UnscopedToken(s model.RepoSnapshot) []model.Finding {
 	var unscoped []string

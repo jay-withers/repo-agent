@@ -1,12 +1,7 @@
 package scan
 
-// The golden test: the scan, replayed against each testdata/golden fixture,
-// must produce the same digest, DeepSeek prompt, GraphQL query and state
-// document as the golden files, byte for byte. The Python implementation
-// wrote them before the port, so they began as the proof the port changed
-// nothing; now they pin the output. Nothing regenerates them: a deliberate
-// change to an output edits its golden file in the same PR.
-
+// The golden files pin the output byte for byte. Nothing regenerates them: a
+// deliberate change to an output edits its golden file in the same PR.
 import (
 	"bytes"
 	"context"
@@ -69,8 +64,7 @@ var (
 	keyPEM  string
 )
 
-// testKey is an RSA key generated in process: never a committed PEM, even
-// a throwaway, in a public repository.
+// testKey is generated in process: never a committed PEM in a public repository.
 func testKey(t *testing.T) string {
 	keyOnce.Do(func() {
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -264,9 +258,8 @@ func loadFixture(t *testing.T, scenario string) fixture {
 	return fx
 }
 
-// setupScenario puts the process where the golden files were written: an empty
-// directory, the fixture's secrets and clock, no sleeping, and the fixture's
-// prior state in a store that records what is saved.
+// setupScenario recreates where the golden files were written: an empty directory,
+// the fixture's secrets, clock and prior state, and no sleeping.
 func setupScenario(t *testing.T, fx fixture) *memStore {
 	t.Helper()
 	now, err := time.Parse(time.RFC3339, fx.Now)

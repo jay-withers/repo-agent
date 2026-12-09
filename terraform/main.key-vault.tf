@@ -1,6 +1,4 @@
-# This project's own vault. Because it holds only this project's secrets, the
-# identity's grant below can be vault-wide without widening anything: there is
-# nothing else in here to read.
+# Holds only this project's secrets, so the identity's grant can be vault-wide.
 resource "azurerm_key_vault" "this" {
   # checkov:skip=CKV_AZURE_42: purge protection deliberately off — see below.
   # checkov:skip=CKV_AZURE_110: same.
@@ -16,38 +14,27 @@ resource "azurerm_key_vault" "this" {
   tenant_id           = data.azurerm_client_config.current.tenant_id
   sku_name            = "standard"
 
-  # RBAC rather than access policies: the assignments below are then ordinary
-  # role assignments, visible and auditable like every other permission.
   rbac_authorization_enabled = true
 
-  # Off deliberately, so `terraform destroy` actually removes this rather than
-  # leaving a soft-deleted vault holding a globally unique name. Paired with
-  # `purge_soft_delete_on_destroy` in the provider block.
+  # Off so a destroy frees the globally unique name rather than leaving a soft-deleted vault.
   purge_protection_enabled   = false
   soft_delete_retention_days = 7
 
-  # Stated rather than left to the provider default, because the skip above
-  # claims it: a default that changed would silently contradict the comment.
+  # Stated because the skip above claims it.
   public_network_access_enabled = true
 
   tags = local.tags
 }
 
-# The job reads its secrets at runtime through this.
 resource "azurerm_role_assignment" "identity_secrets_user" {
   scope                = azurerm_key_vault.this.id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.this.principal_id
-  # Stated explicitly: without it the provider looks the principal up in the
-  # directory, which fails intermittently on an identity created moments ago.
+  # Without it the provider looks the principal up, which fails on an identity created moments ago.
   principal_type = "ServicePrincipal"
 }
 
-# The administrators can then populate the values; see
-# deployer_state_contributor for why this is not "whoever applies". Terraform
-# deliberately creates **no** `azurerm_key_vault_secret`: no secret value
-# belongs in source or in state. See the README for the
-# `az keyvault secret set` calls.
+# No `azurerm_key_vault_secret`: a secret value belongs in neither source nor state.
 resource "azurerm_role_assignment" "deployer_secrets_officer" {
   for_each = toset(var.key_vault_administrator_object_ids)
 

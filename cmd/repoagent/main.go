@@ -1,10 +1,4 @@
 // Command repoagent: `repoagent scan|render|state|suppress|unsuppress|selfcheck`.
-//
-// `scan` and `render` are the workload; `state`, `suppress` and
-// `unsuppress` are operator commands for the state document; `selfcheck`
-// is what `make smoke` runs after a deploy. One image, one ENTRYPOINT
-// (this binary), and Terraform sets only `args`: **never a `command`**, so
-// the executable's name has one source of truth (see docs/design.md).
 package main
 
 import (
@@ -28,8 +22,6 @@ import (
 	"github.com/jay-withers/repo-agent/internal/state"
 )
 
-// The Python's logger names: repoagent.cli for a failed run, repoagent.state
-// for the operator commands, repoagent.selfcheck for selfcheck.
 var (
 	cliLog   = logging.Named("repoagent.cli")
 	stateLog = logging.Named("repoagent.state")
@@ -52,7 +44,6 @@ const usage = `usage: repoagent {scan,render,state,suppress,unsuppress,selfcheck
   selfcheck   check settings, secrets and storage as a job would, doing nothing
 `
 
-// args are one subcommand's parsed arguments.
 type args struct {
 	command   string
 	findingID string
@@ -60,8 +51,7 @@ type args struct {
 	until     *string
 }
 
-// parse reads argv as argparse did: options may come before or after the
-// positional, `--opt value` and `--opt=value` both work. Usage errors exit 2.
+// parse accepts options before or after the positional, as argparse did. Usage errors exit 2.
 func parse(argv []string) (args, error) {
 	if len(argv) == 0 {
 		return args{}, errors.New("the following arguments are required: command")
@@ -111,8 +101,7 @@ func parse(argv []string) (args, error) {
 			return args{}, errors.New("the following arguments are required: finding_id")
 		}
 		a.findingID = positional[0]
-		// Required: a suppression without a reason is indistinguishable in
-		// six months from a bug.
+		// Required: in six months a suppression without a reason looks like a bug.
 		if a.command == "suppress" && a.reason == nil {
 			return args{}, errors.New("the following arguments are required: --reason")
 		}
@@ -138,9 +127,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 
 	slog.SetDefault(slog.New(logging.NewHandler(stdout, settings.Get().LogLevel, "repoagent")))
 
-	// Container Apps sends SIGTERM before SIGKILL at the replica timeout.
-	// Exit non-zero so the execution is marked failed, which the platform's
-	// job-failure alert watches for.
+	// Exit non-zero on SIGTERM so the execution is marked failed for the job-failure alert.
 	terminated := make(chan os.Signal, 1)
 	signal.Notify(terminated, syscall.SIGTERM)
 	defer signal.Stop(terminated)
@@ -169,9 +156,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// stateCommand runs the operator commands, which **report failure**: a
-// save that silently did nothing would leave someone believing they had
-// suppressed a finding.
+// stateCommand reports failure: a silent no-op would leave someone believing they had suppressed a finding.
 func stateCommand(a args, stdout io.Writer) int {
 	store := state.Load()
 	if a.command == "state" {
@@ -191,8 +176,7 @@ func stateCommand(a args, stdout io.Writer) int {
 				return 1
 			}
 		}
-		// Warn rather than refuse: a resolved finding may come back, and
-		// pre-suppressing one is legitimate.
+		// Warn rather than refuse: pre-suppressing a finding that may come back is legitimate.
 		if _, ok := store.Findings[a.findingID]; !ok {
 			stateLog.Warn(a.findingID + " is not a finding this run knows about")
 		}
@@ -210,8 +194,7 @@ func stateCommand(a args, stdout io.Writer) int {
 	return 0
 }
 
-// selfSecrets are what the scan reads with Secret (required) and
-// OptionalSecret. Add one here when the scan starts reading it.
+// selfSecrets: add one here when the scan starts reading it.
 var (
 	selfSecrets         = []string{"GITHUB-APP-ID", "GITHUB-APP-PRIVATE-KEY", "RESEND-API-KEY"}
 	selfOptionalSecrets = []string{"DIGEST-EMAIL-TO", "DEEPSEEK-API-KEY"}
@@ -247,8 +230,7 @@ func selfChecks() []selfCheck {
 	)
 }
 
-// selfcheck proves a job's container could do a real run, and does
-// nothing. Never logs a secret's value.
+// selfcheck proves a job's container could do a real run, and does nothing.
 func selfcheck() int {
 	failed := 0
 	for _, c := range selfChecks() {

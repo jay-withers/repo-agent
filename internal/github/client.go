@@ -18,14 +18,11 @@ var clientLog = logging.Named("repoagent.github.client")
 // PageSize is GitHub's maximum, so listing the estate is one request.
 const PageSize = 100
 
-// MaxFileChars is enough of a file to judge it by, and a ceiling on what one
-// repository contributes to the triage prompt. Counted in characters, as
-// Python's slicing was.
+// MaxFileChars caps what one repository contributes to the triage prompt.
 const MaxFileChars = 8000
 
-// DetailBatchSize is repositories per GraphQL request. GraphQL scores the
-// potential node count of the whole document, so aliasing every repository
-// at once fails on a large installation rather than degrading.
+// DetailBatchSize is repositories per GraphQL request: GraphQL scores the whole
+// document's potential node count, so batching every repository at once fails.
 const DetailBatchSize = 10
 
 // RenovateConfigPaths in Renovate's own precedence.
@@ -38,8 +35,7 @@ var RenovateConfigPaths = []string{
 	".renovaterc.json",
 }
 
-// InstallationRepos is every repository the App is installed on, paging only
-// past 100. total_count is the stopping condition.
+// InstallationRepos is every repository the App is installed on.
 func InstallationRepos(client *http.Client) ([]map[string]any, error) {
 	var repos []map[string]any
 	for page := 1; ; page++ {
@@ -67,13 +63,9 @@ func InstallationRepos(client *http.Client) ([]map[string]any, error) {
 	return repos, nil
 }
 
-// repoFragment is one alias per repository. Byte-for-byte the Python
-// client's _REPO_FRAGMENT, comments included, so the query GitHub scores is
-// the one already known to fit.
-//
-// Deliberately absent: branchProtectionRules and vulnerabilityAlerts. Both
-// need permissions beyond the App's read-only set, and GraphQL reports a
-// permission failure as an `errors` entry that fails the whole batch.
+// repoFragment is one alias per repository. branchProtectionRules and
+// vulnerabilityAlerts are deliberately absent: they need permissions the App
+// lacks, and a permission error fails the whole batch.
 const repoFragment = `
   r%[1]d: repository(owner: %[2]s, name: %[3]s) {
     nameWithOwner
@@ -143,8 +135,7 @@ const repoFragment = `
   }
 `
 
-// fileSelection pulls each candidate file's text: one alias per path,
-// because GraphQL has no "first of these that exists".
+// fileSelection is one alias per path: GraphQL has no "first of these that exists".
 func fileSelection() string {
 	var parts []string
 	for i, path := range RenovateConfigPaths {
@@ -159,9 +150,8 @@ func fileSelection() string {
 	return strings.Join(parts, "\n    ")
 }
 
-// DetailQuery is the batched query and its variables for one batch. Names
-// go in as variables, never interpolated: `") { ... }` is a valid repository
-// name and would otherwise rewrite the query.
+// DetailQuery takes names as variables, never interpolated: `") { ... }` is a
+// valid repository name and would otherwise rewrite the query.
 func DetailQuery(batch []string) (string, map[string]any) {
 	files := fileSelection()
 	variables := map[string]any{}
@@ -177,10 +167,8 @@ func DetailQuery(batch []string) (string, map[string]any) {
 	return query, variables
 }
 
-// RepoDetails fetches the detail behind each repository, keyed by
-// owner/name. A repository whose alias comes back null is omitted, not an
-// error: losing one repository's detail degrades its findings, losing the
-// run reports nothing about any of them.
+// RepoDetails omits a repository whose alias comes back null rather than
+// failing the run over it.
 func RepoDetails(client *http.Client, fullNames []string) (map[string]map[string]any, error) {
 	details := map[string]map[string]any{}
 	for start := 0; start < len(fullNames); start += DetailBatchSize {
@@ -213,9 +201,7 @@ const (
 	IssuesPermission       = "issues"
 )
 
-// perRepo reads one REST page per repository. Without the permission it
-// requests nothing and returns an empty map; a repository whose page could
-// not be read maps to nil, which the checks treat as "could not tell".
+// perRepo maps a repository whose page could not be read to nil ("could not tell").
 func perRepo(client *http.Client, fullNames []string, permission, path, logMissing, logFailed string) (map[string][]any, error) {
 	ok, err := Permitted(client, permission)
 	if err != nil {
@@ -234,8 +220,7 @@ func perRepo(client *http.Client, fullNames []string, permission, path, logMissi
 		raw, err := fetch.GetJSON(client, fmt.Sprintf("%s/repos/%s/%s", settings.Get().GitHubAPIURL, fullName, path), headers,
 			fetch.Params{{"state", "open"}, {"per_page", strconv.Itoa(PageSize)}})
 		if err != nil {
-			// Info, not warning: a 404 from a repository that has never run a
-			// scanner is the normal case for much of an estate.
+			// Info: a 404 from a repository that never ran a scanner is normal.
 			clientLog.Info(fmt.Sprintf(logFailed, fullName, err))
 			out[fullName] = nil
 			continue
@@ -253,16 +238,14 @@ func perRepo(client *http.Client, fullNames []string, permission, path, logMissi
 	return out, nil
 }
 
-// CodeScanningAlerts is open code scanning alerts (every tool) for each
-// repository, one page of 100.
+// CodeScanningAlerts is one page of open alerts per repository.
 func CodeScanningAlerts(client *http.Client, fullNames []string) (map[string][]any, error) {
 	return perRepo(client, fullNames, CodeScanningPermission, "code-scanning/alerts",
 		"App lacks the security_events permission; not reading code scanning alerts",
 		"no code scanning alerts for %s: %s")
 }
 
-// OpenIssues is open issues (pull requests included; parse drops them) for
-// each repository, one page of 100.
+// OpenIssues is one page of open issues per repository; parse drops pull requests.
 func OpenIssues(client *http.Client, fullNames []string) (map[string][]any, error) {
 	return perRepo(client, fullNames, IssuesPermission, "issues",
 		"App lacks the issues permission; not reading issues",
@@ -275,9 +258,8 @@ type CatalogueEntry struct {
 	CodeScanning   bool
 }
 
-// Catalogue is every repository github-repos declares. **nil and empty mean
-// different things**: nil is "could not be read", which must never render as
-// "every repository is unmanaged".
+// Catalogue is every repository github-repos declares. nil means "could not be
+// read", which must never render as "every repository is unmanaged".
 func Catalogue(client *http.Client) map[string]CatalogueEntry {
 	cfg := settings.Get()
 	if cfg.CatalogueRepo == "" {
@@ -319,10 +301,8 @@ var (
 	codeScanOn  = regexp.MustCompile(`^code_scanning\s*=\s*true\b`)
 )
 
-// ParseCatalogueEntries reads each repository directly inside the tfvars
-// `repos = { ... }` block, with its required contexts and code_scanning
-// flag. A brace-depth scan, not an HCL parser: it reads what the catalogue
-// looks like and ignores what it does not recognise.
+// ParseCatalogueEntries is a brace-depth scan, not an HCL parser: it ignores
+// what it does not recognise.
 func ParseCatalogueEntries(text string) map[string]CatalogueEntry {
 	entries := map[string]CatalogueEntry{}
 	current := ""

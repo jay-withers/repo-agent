@@ -1,16 +1,7 @@
 // Package settings is configuration and secret resolution.
 //
-// Settings are read from the environment, then `.env` in the working
-// directory, then the defaults below: the order pydantic-settings used. A
-// variable that is set but empty still wins over `.env`, which is what lets a
-// test pin KEY_VAULT_URI to "" and be sure no vault is consulted.
-//
-// Secrets follow appkit's rule (appkit/keyvault.py): `Secret("RESEND-API-KEY")`
-// reads $RESEND_API_KEY, then `.env`, then the Key Vault secret
-// `RESEND-API-KEY`. Unlike settings, an empty variable falls through to the
-// next source, as appkit's `os.environ.get(...) or dotenv().get(...)` does.
-// appkit is Python-only, so this is a port of its behaviour and its tests;
-// it moves to a shared Go module once a second Go app needs it.
+// A set but empty variable wins over `.env`, so a test can pin KEY_VAULT_URI to
+// "". Secrets differ: an empty variable falls through to `.env`, then Key Vault.
 package settings
 
 import (
@@ -41,14 +32,13 @@ type Settings struct {
 	GitHubAPIURL       string
 	GitHubGraphQLURL   string
 	DeepSeekAPIURL     string
-	// deepseek-flash, named explicitly: `deepseek-chat` is an undocumented
-	// alias that resolves to it and can be withdrawn without notice.
+	// `deepseek-chat` is an undocumented alias for it that can be withdrawn without notice.
 	DeepSeekModel string
 	// Comma-separated topics whose repositories are skipped entirely.
 	IgnoreTopics  string
 	CatalogueRepo string
 	CataloguePath string
-	// Blob container holding the scan's history. Empty switches history off.
+	// Empty switches history off.
 	StateContainerURL string
 	DigestEmailFrom   string
 	LogLevel          string
@@ -75,8 +65,7 @@ var (
 	credDone bool
 )
 
-// Reset drops every cache: settings, `.env`, resolved secrets and the
-// credential. For tests, which change the environment between cases.
+// Reset drops every cache, for tests that change the environment.
 func Reset() {
 	mu.Lock()
 	defer mu.Unlock()
@@ -126,11 +115,8 @@ func dotenvLocked() map[string]string {
 	return dotenv
 }
 
-// ParseDotenv reads a `.env` file as python-dotenv does for the forms this
-// estate writes: KEY=value, optional `export `, `#` comments outside quotes,
-// and single- or double-quoted values, which may span lines (the App's
-// private key does). Double quotes take \n, \" and \\ escapes. A missing
-// file is an empty map.
+// ParseDotenv reads the `.env` forms this estate writes, including quoted
+// values spanning lines (the App's private key). A missing file is an empty map.
 func ParseDotenv(path string) map[string]string {
 	values := map[string]string{}
 	raw, err := os.ReadFile(path) //nolint:gosec // the working directory's own .env, by design
@@ -153,7 +139,6 @@ func ParseDotenv(path string) map[string]string {
 		if value != "" && (value[0] == '"' || value[0] == '\'') {
 			quote := value[0]
 			body := value[1:]
-			// Read on until the closing quote, across lines if need be.
 			for closing(body, quote) < 0 && i+1 < len(lines) {
 				i++
 				body += "\n" + lines[i]
@@ -192,8 +177,7 @@ func envName(name string) string {
 	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-// FromEnvironment is a secret from the process environment, then `.env`.
-// Empty counts as absent in both.
+// FromEnvironment is a secret from the environment, then `.env`; empty counts as absent.
 func FromEnvironment(name string) string {
 	variable := envName(name)
 	if v := os.Getenv(variable); v != "" {
@@ -204,9 +188,7 @@ func FromEnvironment(name string) string {
 	return dotenvLocked()[variable]
 }
 
-// VaultGetter reads one secret from Key Vault. found is false for a secret
-// the vault does not hold; err is anything else (auth, network). Swappable
-// so tests never reach Azure.
+// VaultGetter is swappable so tests never reach Azure. found is false for a missing secret.
 var VaultGetter = func(ctx context.Context, vaultURL, name string) (value string, found bool, err error) {
 	credential, err := Credential()
 	if err != nil {
@@ -230,8 +212,7 @@ var VaultGetter = func(ctx context.Context, vaultURL, name string) (value string
 	return *resp.Value, true, nil
 }
 
-// Secret resolves a required secret by its hyphenated Key Vault name, and
-// fails, saying how to set it, when nothing holds it.
+// Secret fails, saying how to set it, when nothing holds it.
 func Secret(name string) (string, error) {
 	if v := FromEnvironment(name); v != "" {
 		return v, nil
@@ -260,9 +241,8 @@ func Secret(name string) (string, error) {
 	return value, nil
 }
 
-// OptionalSecret resolves a secret that is allowed not to exist: "" when it
-// is in no source. An authentication or network error is still an error,
-// because "the credential is broken" must not look like "not configured".
+// OptionalSecret is "" when no source holds it. An auth or network error is
+// still an error: "the credential is broken" must not look like "not configured".
 func OptionalSecret(name string) (string, error) {
 	if v := FromEnvironment(name); v != "" {
 		return v, nil
@@ -302,10 +282,8 @@ func storeSecret(name, value string) {
 	secrets[name] = &value
 }
 
-// Credential is the credential for Key Vault and the state blob, in
-// appkit's priority order: a pre-fetched Key Vault token
-// (AZURE_KEYVAULT_TOKEN, for a container with no `az`), the user-assigned
-// identity named by AZURE_CLIENT_ID, then DefaultAzureCredential.
+// Credential prefers a pre-fetched AZURE_KEYVAULT_TOKEN (for a container with no
+// `az`), then the identity named by AZURE_CLIENT_ID, then DefaultAzureCredential.
 func Credential() (azcore.TokenCredential, error) {
 	s := Get()
 	mu.Lock()
@@ -326,9 +304,8 @@ func Credential() (azcore.TokenCredential, error) {
 	return cred, credErr
 }
 
-// StaticTokenCredential wraps one pre-fetched access token. It refuses a
-// scope it was not issued for, and expires an hour after it is made, as
-// appkit's does: an expired token then fails as a 401, which is honest.
+// StaticTokenCredential refuses other scopes and expires after an hour, so a
+// stale token fails honestly as a 401.
 type StaticTokenCredential struct {
 	Token   string
 	Scope   string

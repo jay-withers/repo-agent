@@ -39,8 +39,7 @@ func RepoSnapshot(raw map[string]any) model.RepoSnapshot {
 	}
 }
 
-// Timestamp parses one of GitHub's ISO-8601 timestamps, or nil: a malformed
-// timestamp costs one finding its age, not the scan.
+// Timestamp is nil for a malformed timestamp: it costs one finding its age, not the scan.
 func Timestamp(raw any) *time.Time {
 	s, ok := raw.(string)
 	if !ok {
@@ -55,8 +54,7 @@ func Timestamp(raw any) *time.Time {
 	return nil
 }
 
-// PullRequest builds a pull request from one GraphQL pullRequests node. A
-// deleted account's author is null and reads "unknown".
+// PullRequest reads a deleted account's null author as "unknown".
 func PullRequest(raw map[string]any) model.PullRequest {
 	author := jv.Str(jv.Obj(raw["author"]), "login")
 	if author == "" {
@@ -142,8 +140,6 @@ func ParseIssues(raw []any) *[]model.Issue {
 	return &issues
 }
 
-// MergeDetail folds one repository's GraphQL detail into its REST
-// snapshot, returning it unchanged when there is no detail.
 func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot {
 	if len(detail) == 0 {
 		return s
@@ -192,9 +188,8 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 	return s
 }
 
-// branches is one page of branches and the true count, or (nil, nil) when
-// absent: a repository always has its default branch, so a missing field
-// means the query did not answer.
+// branches returns (nil, nil) when absent: every repository has a default branch,
+// so a missing field means the query did not answer.
 func branches(raw any) (*[]model.Branch, *int) {
 	page, ok := raw.(map[string]any)
 	if !ok {
@@ -247,10 +242,8 @@ func renovateConfig(detail map[string]any) (path, text *string) {
 
 func itoa(i int) string { return string(rune('0' + i)) }
 
-// blobText is a GraphQL Blob's text, or nil where the path does not exist
-// (or is binary, which reads the same). capped truncates at MaxFileChars;
-// lock files and workflows are read whole, since only the checks see them
-// and a truncated one reads as broken.
+// blobText is nil for a missing or binary path. Lock files and workflows are read
+// whole: a truncated one reads as broken.
 func blobText(node any, capped bool) *string {
 	text, ok := jv.Obj(node)["text"].(string)
 	if !ok {

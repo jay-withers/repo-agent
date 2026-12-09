@@ -1,13 +1,5 @@
-// Package digest turns a scan into an email.
-//
-// **Every figure here is computed, never written by a model.** The triage
-// step contributes the summary, the themes and the suggestions, and the
-// suggestions are labelled as opinion. Everything GitHub or the model
-// supplies is escaped on the way into the HTML.
-//
-// The output is pinned byte for byte by testdata/golden, which the Python
-// implementation rendered before the port: a change here changes those files
-// in the same PR, on purpose.
+// Package digest turns a scan into an email. Every figure is computed, never
+// written by a model, and everything from GitHub or the model is escaped.
 package digest
 
 import (
@@ -144,8 +136,7 @@ func Text(r model.ScanResult) string {
 	return strings.Join(lines, "\n")
 }
 
-// TriageFooter is what the commentary cost (an estimate, so `~`) and the
-// balance left (DeepSeek's own figure).
+// TriageFooter's cost is an estimate (so `~`); the balance is DeepSeek's own.
 func TriageFooter(u model.TriageUsage) string {
 	parts := []string{
 		"triage " + u.Model,

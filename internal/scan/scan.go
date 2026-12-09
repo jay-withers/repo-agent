@@ -1,10 +1,6 @@
-// Package scan is the job: authenticate, read every repository, check it,
-// reconcile against last week, triage, report.
-//
-// **Reconcile runs before triage**, so a suppressed finding is never sent
-// to DeepSeek. **State is saved last, after the email, and only if one was
-// sent or attempted**: a run that fails to send must not record its
-// findings as seen, and `render` never saves.
+// Package scan is the job. Reconcile runs before triage, so a suppressed
+// finding is never sent to DeepSeek. State is saved last, and only if an email
+// was sent or attempted: a failed send must not record findings as seen.
 package scan
 
 import (
@@ -36,8 +32,7 @@ func rank(s string) int {
 	return 9
 }
 
-// Run scans every repository the App is installed on. sendEmail=false is
-// `render`: everything but the send and the save.
+// Run with sendEmail=false is `render`: everything but the send and the save.
 func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	repos, ignored, err := snapshots(client)
 	if err != nil {
@@ -91,9 +86,7 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	return result, nil
 }
 
-// snapshots is every repository worth checking, plus the ones skipped by
-// topic. Alerts, issues and the detail query each fail independently: a
-// failure costs that input, never the digest. Only the REST listing is fatal.
+// snapshots: each input fails independently; only the REST listing is fatal.
 func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, error) {
 	raw, err := github.InstallationRepos(client)
 	if err != nil {
@@ -177,8 +170,7 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	return repos, ignored, nil
 }
 
-// findings runs every check on every repository, ordered severity, repo,
-// check (a stable sort, as the Python's was).
+// findings is a stable sort, as the Python's was.
 func findings(repos []model.RepoSnapshot) []model.Finding {
 	var out []model.Finding
 	for _, r := range repos {

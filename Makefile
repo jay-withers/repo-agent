@@ -2,8 +2,6 @@ TF_DIR := terraform
 ENV ?= dev
 
 IMAGE_REGISTRY ?= ghcr.io/jay-withers/repo-agent
-# Defaults to the local commit, which is what you want when iterating: build,
-# push, and the tag you just built is the one you reference.
 IMAGE_TAG ?= $(shell git rev-parse --short HEAD)
 # `file` means the ?= default fired rather than the caller passing one.
 IMAGE_TAG_EXPLICIT := $(filter-out file,$(origin IMAGE_TAG))
@@ -22,8 +20,6 @@ install: ## Install mise tools (Go, golangci-lint, the Terraform tools) and pre-
 	pre-commit install --hook-type commit-msg
 	go mod download
 
-# The checks CI's go.yml runs: gofmt, vet, golangci-lint and the race-enabled
-# suite, which includes the golden tests against testdata/golden.
 test: ## Run gofmt, go vet, golangci-lint and the suite (go test -race)
 	@unformatted="$$(gofmt -l cmd internal)"; \
 		if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
@@ -37,9 +33,7 @@ typecheck: ## go vet: the compiler's checks beyond type-checking
 lint: ## Run every pre-commit hook against every file
 	pre-commit run --all-files
 
-# Reads real GitHub and prints the digest without sending it. Needs
-# GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in the environment or a .env —
-# internal/settings reads env first, so no Azure is involved.
+# Needs GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in the environment or .env; no Azure.
 run: ## Scan and print the digest locally, sending no email
 	go run ./cmd/repoagent render
 
@@ -54,10 +48,7 @@ push: ## Push the image to ghcr.io (needs write:packages)
 	gh auth token | docker login ghcr.io -u $$(gh api user --jq .login) --password-stdin
 	docker push $(IMAGE_REGISTRY)/repoagent:$(IMAGE_TAG)
 
-# A bare `make deploy` is a hard error, unlike build/push. Those default the tag
-# to the local git SHA, which is what you want when iterating. Deploying is
-# different: the default would silently roll the job onto whatever commit
-# happens to be checked out, which may never have been pushed to ghcr.io at all.
+# A bare `make deploy` is an error: the local commit may never have been pushed.
 deploy: ## Roll an image tag onto the job (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
 		echo "error: pass a tag explicitly, e.g. make deploy IMAGE_TAG=v0.1.0" >&2; exit 1; fi
@@ -71,9 +62,6 @@ deploy: ## Roll an image tag onto the job (IMAGE_TAG required)
 		--set-env-vars IMAGE_TAG=$(IMAGE_TAG) \
 		STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)"
 
-# What cd-publish rolls back to when a deploy fails its smoke test: the tag
-# on the job now, or nothing if it isn't one of this repo's images yet (a
-# fresh apply leaves Terraform's placeholder image).
 deployed-tag: ## Print the image tag live on the job
 	@terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl >/dev/null
 	@az containerapp job show \
@@ -82,16 +70,11 @@ deployed-tag: ## Print the image tag live on the job
 		--query 'properties.template.containers[0].image' -o tsv \
 		| sed -n 's|^$(IMAGE_REGISTRY)/repoagent:||p'
 
-# The smoke test is jay-withers/workflows' scripts/smoke.sh, fetched at the
-# commit cd-publish pins container-apps-deploy.yml to: one copy for every app
-# repo, the same version in CI and in a local run, and Renovate's bump of that
-# pin moves it.
+# Fetched at the commit cd-publish pins container-apps-deploy.yml to, so CI and local runs match.
 WORKFLOWS_SHA = $(shell sed -n 's|.*container-apps-deploy\.yml@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/cd-publish.yml | head -n 1)
 SMOKE_SH_URL = https://raw.githubusercontent.com/jay-withers/workflows/$(WORKFLOWS_SHA)/scripts/smoke.sh
 
-# Run by cd-publish after every deploy (and by hand after a local one). A
-# failure there rolls back to `make deployed-tag`'s answer. Each job also gets
-# one `selfcheck` run, which does nothing a real run would (no scan, no email).
+# Each job also gets one `selfcheck` run, which neither scans nor emails.
 smoke: ## Check IMAGE_TAG is set on the scan job, and selfcheck it (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
 		echo "error: pass the tag to check, e.g. make smoke IMAGE_TAG=v0.1.0" >&2; exit 1; fi
@@ -104,13 +87,11 @@ smoke: ## Check IMAGE_TAG is set on the scan job, and selfcheck it (IMAGE_TAG re
 		$(IMAGE_REGISTRY)/repoagent \
 		job:"$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)"
 
-# Reads and writes the real state document, so it needs Storage Blob Data
-# Contributor on the container — which whoever applied the Terraform has.
+# Needs Storage Blob Data Contributor on the container.
 state: ## Print what the scan remembers between runs
 	STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
 		go run ./cmd/repoagent state
 
-# A scheduled job has no other way to be triggered.
 start: ## Trigger one scan execution now
 	az containerapp job start \
 		--name "$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)" \

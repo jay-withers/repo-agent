@@ -1,17 +1,8 @@
-// Package fetch is the shared HTTP plumbing for the outbound APIs: GitHub,
-// DeepSeek and Resend.
+// Package fetch is the shared HTTP plumbing for the outbound APIs.
 //
-// The rules are the ones the Python implementation had, first copied from
-// market-agent:
-//
-//   - GET and GraphQL are retried on RetryableStatus and on transport
-//     errors, three attempts, linear backoff, honouring Retry-After (capped at
-//     60 s). 403 is retryable because GitHub signals its secondary rate limit
-//     with 403, not 429.
-//   - GraphQL is retried despite being a POST, because a read has no side
-//     effect, and its 200-with-errors body is an error, not an empty result.
-//   - PostJSON is never retried: the only other POST sends an email, and a
-//     duplicate digest is worse than a missing one.
+// 403 is retryable: GitHub signals its secondary rate limit with it. GraphQL
+// is retried despite being a POST, as a read has no side effect. PostJSON is
+// never retried: a duplicate digest is worse than a missing one.
 package fetch
 
 import (
@@ -32,8 +23,7 @@ import (
 
 var log = logging.Named("repoagent.fetch")
 
-// Timeout bounds every request, so a hung connection cannot eat the job's
-// replica timeout.
+// Timeout bounds every request, so a hung connection cannot eat the job's timeout.
 const Timeout = 30 * time.Second
 
 // DefaultAttempts and Backoff are the retry policy.
@@ -42,8 +32,7 @@ const (
 	Backoff         = 2 * time.Second
 )
 
-// RetryableStatus are the statuses worth another attempt. 520-524 are
-// Cloudflare's: the edge answered and its origin did not.
+// RetryableStatus includes Cloudflare's 520-524: the edge answered and its origin did not.
 var RetryableStatus = map[int]bool{
 	403: true, 408: true, 429: true, 500: true, 502: true, 503: true, 504: true,
 	520: true, 521: true, 522: true, 523: true, 524: true,
@@ -59,7 +48,6 @@ func (e *Error) Error() string { return e.Message }
 
 func errorf(format string, args ...any) error { return &Error{fmt.Sprintf(format, args...)} }
 
-// NewClient is the client every caller shares, with the timeout set.
 func NewClient() *http.Client { return &http.Client{Timeout: Timeout} }
 
 func retryDelay(resp *http.Response, attempt int) time.Duration {
@@ -128,8 +116,7 @@ func do(client *http.Client, method, target string, headers map[string]string, b
 
 func success(status int) bool { return status >= 200 && status < 300 }
 
-// retrying runs one request up to `attempts` times. parse turns a 2xx body
-// into the result, or returns a *Error to retry.
+// retrying runs one request up to `attempts` times; parse returns a *Error to retry.
 func retrying(client *http.Client, method, target string, headers map[string]string, body []byte, attempts int, parse func([]byte) (any, error)) (any, error) {
 	var last error
 	for attempt := 1; attempt <= attempts; attempt++ {
@@ -185,8 +172,7 @@ func PostJSON(client *http.Client, target string, body any, headers map[string]s
 	return PostRaw(client, target, payload, headers)
 }
 
-// PostRaw is PostJSON with the body already encoded, for a caller whose
-// bytes must be exactly its own.
+// PostRaw is PostJSON for a caller whose bytes must be exactly its own.
 func PostRaw(client *http.Client, target string, payload []byte, headers map[string]string) (any, error) {
 	resp, data, err := do(client, http.MethodPost, target, headers, payload)
 	if err != nil {
@@ -199,8 +185,7 @@ func PostRaw(client *http.Client, target string, payload []byte, headers map[str
 	return decode(data)
 }
 
-// GraphQL POSTs a query and returns its `data`, retrying transient failures
-// and treating a body with `errors` as one.
+// GraphQL treats a body with `errors` as a failure.
 func GraphQL(client *http.Client, target, query string, variables map[string]any, headers map[string]string) (any, error) {
 	if variables == nil {
 		variables = map[string]any{}
