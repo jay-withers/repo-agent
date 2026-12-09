@@ -1,8 +1,12 @@
 package github
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jay-withers/repo-agent/internal/checks"
+	"github.com/jay-withers/repo-agent/internal/pyfmt"
 )
 
 func TestRepoSnapshotFromREST(t *testing.T) {
@@ -163,7 +167,8 @@ func TestMergeDetailReadsMergedPullRequests(t *testing.T) {
 
 func TestDetailQueryAsksForRecentMergedPullRequests(t *testing.T) {
 	query, _ := DetailQuery([]string{"o/a"})
-	if !strings.Contains(query, "mergedPullRequests: pullRequests(") || !strings.Contains(query, "mergedAt") {
+	if !strings.Contains(query, "mergedPullRequests: pullRequests(") || !strings.Contains(query, "mergedAt") ||
+		!strings.Contains(query, fmt.Sprintf("states: MERGED, first: %d,", checks.MergedPRPage)) {
 		t.Error(query)
 	}
 }
@@ -182,9 +187,20 @@ func TestParseFreezeRulesKeepsOnlyDisabledFreezeRules(t *testing.T) {
   ]
 }`
 	got := ParseFreezeRules(text)
+	var what []string
+	for _, r := range got {
+		what = append(what, r.What)
+	}
 	want := []string{"hashicorp/**, registry.terraform.io/hashicorp/**", "terraform (mise)", "lockFileMaintenance (terraform)", "terraform-provider", "every package"}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Errorf("got %q", got)
+	if strings.Join(what, "|") != strings.Join(want, "|") || got[0].Why != "Freeze for the breach: hashicorp" {
+		t.Errorf("got %+v", got)
+	}
+	long := strings.Repeat("word ", 60)
+	cut := ParseFreezeRules(`{"packageRules": [
+	  {"description": "Freeze for the breach. Lift once rotated.", "enabled": false},
+	  {"description": "Freeze ` + long + `", "enabled": false}]}`)
+	if cut[0].Why != "Freeze for the breach." || pyfmt.Len(cut[1].Why) > FreezeWhyChars+1 || !strings.HasSuffix(cut[1].Why, "…") {
+		t.Errorf("first sentence only, truncated: %+v", cut)
 	}
 	if ParseFreezeRules("not json") != nil || ParseFreezeRules(`{"packageRules": "x"}`) != nil {
 		t.Error("junk is nothing")

@@ -18,7 +18,7 @@ func ConfigError(s model.RepoSnapshot) []model.Finding {
 		return nil
 	}
 	for _, issue := range *s.OpenIssues {
-		if issue.Title == ConfigErrorTitle {
+		if issue.Title == ConfigErrorTitle && model.IsRenovateLogin(issue.Author) {
 			return finding(s, "renovate.config_error", "high", "Renovate cannot read its configuration",
 				fmt.Sprintf("#%d %s. Until the config is fixed Renovate opens and updates no PRs "+
 					"here; the issue says what it could not parse.", issue.Number, pyfmt.Repr(issue.Title)),
@@ -108,7 +108,7 @@ func DashboardProblems(s model.RepoSnapshot) []model.Finding {
 		issue.URL, nil)
 }
 
-// PendingApproval: majors the shared preset holds for a person to tick.
+// PendingApproval: updates Renovate holds until a person ticks them.
 func PendingApproval(s model.RepoSnapshot) []model.Finding {
 	issue := dashboard(s)
 	if issue == nil {
@@ -118,7 +118,7 @@ func PendingApproval(s model.RepoSnapshot) []model.Finding {
 	if len(pending) == 0 {
 		return nil
 	}
-	return finding(s, "renovate.pending_approval", "low", fmt.Sprintf("%d major update(s) waiting for approval", len(pending)),
+	return finding(s, "renovate.pending_approval", "low", fmt.Sprintf("%d update(s) waiting for approval on the Dependency Dashboard", len(pending)),
 		quoted(pending)+". Renovate opens none of these until its box is ticked on the Dependency Dashboard.",
 		issue.URL, nil)
 }

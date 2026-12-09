@@ -358,7 +358,7 @@ func TestRenovateFreezeReadsThePresetAndFailsQuietly(t *testing.T) {
 		}}}}
 	}
 	got := RenovateFreeze(&http.Client{Transport: &fake{routes: routes}})
-	if got == nil || got.Path != "terraform.json" || len(got.Rules) != 1 || got.Rules[0] != "x" {
+	if got == nil || got.Path != "terraform.json" || len(got.Rules) != 1 || got.Rules[0].What != "x" {
 		t.Errorf("got %+v", got)
 	}
 	if asked["owner"] != "jay-withers" || asked["name"] != "renovate" || asked["path"] != "HEAD:terraform.json" {

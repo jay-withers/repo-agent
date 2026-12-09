@@ -97,7 +97,11 @@ func TestConfigErrorReportsRenovatesActionRequiredIssue(t *testing.T) {
 	if got := ConfigError(s); len(got) != 0 {
 		t.Errorf("no config error issue: %v", got)
 	}
-	s.OpenIssues = &[]model.Issue{{Number: 9, Title: "Action Required: Fix Renovate Configuration", URL: "https://github.com/o/a/issues/9"}}
+	s.OpenIssues = &[]model.Issue{{Number: 9, Title: "Action Required: Fix Renovate Configuration", Author: "jay"}}
+	if got := ConfigError(s); len(got) != 0 {
+		t.Errorf("only Renovate's own issue counts: %v", got)
+	}
+	s.OpenIssues = &[]model.Issue{{Number: 9, Title: "Action Required: Fix Renovate Configuration", Author: "renovate[bot]", URL: "https://github.com/o/a/issues/9"}}
 	got := ConfigError(s)
 	if len(got) != 1 || got[0].Check != "renovate.config_error" || got[0].Severity != "high" ||
 		got[0].EvidenceURL != "https://github.com/o/a/issues/9" || !strings.Contains(got[0].Detail, "#9") {
@@ -167,11 +171,11 @@ func TestDashboardChecksAreSilentWithoutTheirSections(t *testing.T) {
 	}
 }
 
-func TestPendingApprovalNamesEachMajor(t *testing.T) {
+func TestPendingApprovalNamesEachUpdate(t *testing.T) {
 	got := PendingApproval(withDashboard(dashboardBody))
 	if len(got) != 1 || got[0].Check != "renovate.pending_approval" || got[0].Severity != "low" ||
 		!strings.Contains(got[0].Detail, "Update dependency bar to v3") || !strings.Contains(got[0].Detail, "Update dependency baz to v4") ||
-		!strings.Contains(got[0].Title, "2") {
+		got[0].Title != "2 update(s) waiting for approval on the Dependency Dashboard" || strings.Contains(got[0].Detail, "major") {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -200,8 +204,34 @@ func TestGoneQuietWhenRenovateHasMergedNothingFor28Days(t *testing.T) {
 
 	s.MergedPRs = &[]model.PullRequest{merged("jay", 1)}
 	got = GoneQuiet(s)
-	if len(got) != 1 || got[0].AgeDays != nil || !strings.Contains(got[0].Detail, "1 most recently merged") {
-		t.Errorf("none among the page: %+v", got)
+	if len(got) != 1 || got[0].AgeDays != nil || !strings.Contains(got[0].Detail, "None of the 1 merged PR(s)") {
+		t.Errorf("none among a page that holds every merge: %+v", got)
+	}
+
+	s.MergedPRs = &[]model.PullRequest{}
+	got = GoneQuiet(s)
+	if len(got) != 1 || !strings.Contains(got[0].Detail, "No pull request has ever been merged") {
+		t.Errorf("nothing ever merged, though Renovate has opened PRs: %+v", got)
+	}
+}
+
+func TestGoneQuietCannotTellFromAFullPageOrAnUnknownHistory(t *testing.T) {
+	frozenClock(t)
+	s := onboarded()
+	full := make([]model.PullRequest, MergedPRPage)
+	for i := range full {
+		full[i] = merged("jay", 1)
+	}
+	s.MergedPRs = &full
+	if got := GoneQuiet(s); len(got) != 0 {
+		t.Errorf("a recent Renovate merge may be off a full page: %+v", got)
+	}
+	for _, page := range [][]model.PullRequest{{}, {merged("jay", 1)}} {
+		s.MergedPRs = &page
+		s.RenovatePREver = nil
+		if got := GoneQuiet(s); len(got) != 0 {
+			t.Errorf("Renovate not known to have opened a PR, %d merged: %+v", len(page), got)
+		}
 	}
 }
 
@@ -252,7 +282,7 @@ func TestSecurityPROpenTwoDaysIsHigh(t *testing.T) {
 	}
 }
 
-func TestFreezeInPlaceRemindsToWatchForTheAdvisory(t *testing.T) {
+func TestFreezeInPlaceNamesThePackagesAndWhatLiftsThem(t *testing.T) {
 	s := snap()
 	if got := FreezeInPlace(s); len(got) != 0 {
 		t.Errorf("unread: %+v", got)
@@ -261,11 +291,16 @@ func TestFreezeInPlaceRemindsToWatchForTheAdvisory(t *testing.T) {
 	if got := FreezeInPlace(s); len(got) != 0 {
 		t.Errorf("no freeze rules: %+v", got)
 	}
-	s.RenovateFreeze.Rules = []string{"hashicorp/**, registry.terraform.io/hashicorp/**", "terraform (mise)"}
+	why := "Freeze for the vendor breach of 5 December 2026"
+	s.RenovateFreeze.Rules = []model.FreezeRule{
+		{What: "hashicorp/**, registry.terraform.io/hashicorp/**", Why: why},
+		{What: "terraform (mise)", Why: why},
+	}
 	got := FreezeInPlace(s)
 	if len(got) != 1 || got[0].Check != "renovate.freeze_in_place" || got[0].Severity != "low" ||
 		!strings.Contains(got[0].Detail, "hashicorp/**, registry.terraform.io/hashicorp/**; terraform (mise)") ||
-		!strings.Contains(got[0].Detail, "HCSEC") || got[0].EvidenceURL != "https://github.com/o/a/blob/main/terraform.json" {
+		strings.Count(got[0].Detail, why) != 1 || strings.Contains(got[0].Detail, "HCSEC") ||
+		got[0].EvidenceURL != "https://github.com/o/a/blob/main/terraform.json" {
 		t.Errorf("got %+v", got)
 	}
 }

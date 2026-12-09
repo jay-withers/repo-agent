@@ -3,6 +3,7 @@ package checks
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,6 +20,8 @@ const (
 	FirstUpdateGraceDays = 8
 	GoneQuietDays        = 28
 	SecurityPRDays       = 2
+	// MergedPRPage is the detail query's page of merged PRs.
+	MergedPRPage = 20
 )
 
 const renovatePRsURL = "/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Frenovate"
@@ -241,9 +244,17 @@ func GoneQuiet(s model.RepoSnapshot) []model.Finding {
 	if newest != nil && *newest < GoneQuietDays {
 		return nil
 	}
-	said := fmt.Sprintf("None of the %d most recently merged PRs is Renovate's", len(*s.MergedPRs))
-	if newest != nil {
+	// No Renovate merge on the page proves nothing when the page is full, or
+	// when Renovate is not known to have opened a PR here at all.
+	if newest == nil && (len(*s.MergedPRs) >= MergedPRPage || s.RenovatePREver == nil) {
+		return nil
+	}
+	said := fmt.Sprintf("None of the %d merged PR(s) here is Renovate's", len(*s.MergedPRs))
+	switch {
+	case newest != nil:
 		said = fmt.Sprintf("The last Renovate PR merged %d days ago", *newest)
+	case len(*s.MergedPRs) == 0:
+		said = "No pull request has ever been merged here"
 	}
 	return finding(s, "renovate.gone_quiet", "low", "Renovate has merged nothing for four weeks",
 		said+", though "+pyStr(s.RenovateConfigPath)+" is present and onboarded. The weekly "+
@@ -288,8 +299,17 @@ func FreezeInPlace(s model.RepoSnapshot) []model.Finding {
 		return nil
 	}
 	f := s.RenovateFreeze
+	var what, why []string
+	for _, r := range f.Rules {
+		what = append(what, r.What)
+		if r.Why != "" && !slices.Contains(why, r.Why) {
+			why = append(why, r.Why)
+		}
+	}
+	detail := f.Path + " disables updates for: " + strings.Join(what, "; ") + "."
+	if len(why) > 0 {
+		detail += " Each rule's description says what lifts it: " + quoted(why) + "."
+	}
 	return finding(s, "renovate.freeze_in_place", "low", fmt.Sprintf("%d Renovate freeze rule(s) in place", len(f.Rules)),
-		f.Path+" disables updates for: "+strings.Join(f.Rules, "; ")+". Watch for HashiCorp's "+
-			"HCSEC advisory confirming every credential is rotated before lifting them.",
-		fmt.Sprintf("%s/blob/%s/%s", s.URL, s.DefaultBranch, f.Path), nil)
+		detail, fmt.Sprintf("%s/blob/%s/%s", s.URL, s.DefaultBranch, f.Path), nil)
 }

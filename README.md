@@ -62,7 +62,7 @@ catch elsewhere.
 |---|---|---|
 | `renovate.missing_config` | high | No config at any path Renovate reads |
 | `renovate.onboarding_unmerged` | high | Onboarding PR never merged, so Renovate opens nothing |
-| `renovate.config_error` | high | Open "Action Required: Fix Renovate Configuration" issue: Renovate cannot parse its config and does nothing (needs the Issues permission) |
+| `renovate.config_error` | high | Renovate's open "Action Required: Fix Renovate Configuration" issue: Renovate cannot parse its config and does nothing (needs the Issues permission) |
 | `renovate.dashboard_problems` | high/medium | Dependency Dashboard lists "Repository problems" (high) or "Errored" updates (medium), named (needs the Issues permission) |
 | `renovate.security_pr_open` | high | Renovate `[SECURITY]` PR open 2+ days, named |
 | `delivery.deploy_failed` | high | Open `deploy-failed` issues: a deploy or apply on main failed and hasn't succeeded since (needs the Issues permission) |
@@ -73,9 +73,9 @@ catch elsewhere.
 | `renovate.stalled_prs` | medium/high | Updates not being merged, or a backlog nearing `prConcurrentLimit` |
 | `renovate.never_opened_a_pr` | high | Onboarded but never activated: no update has ever landed |
 | `renovate.default_config_only` | low | Generated config nobody ever added a policy to |
-| `renovate.pending_approval` | low | Major updates under "Pending Approval" on the Dependency Dashboard, named (needs the Issues permission) |
-| `renovate.gone_quiet` | low | Configured and onboarded, but no Renovate PR merged in 28+ days (or none among the last 20 merged) |
-| `renovate.freeze_in_place` | low | On the shared preset (`jay-withers/renovate`): `terraform.json` still has disabled "Freeze" rules; watch for HashiCorp's HCSEC advisory before lifting |
+| `renovate.pending_approval` | low | Updates waiting for approval under "Pending Approval" on the Dependency Dashboard, named (needs the Issues permission) |
+| `renovate.gone_quiet` | low | Configured and onboarded, but no Renovate PR merged in 28+ days; silent where the 20-PR merged page can't tell |
+| `renovate.freeze_in_place` | low | On the shared preset (`jay-withers/renovate`): `terraform.json` still has disabled "Freeze" rules: names what they hold and quotes what their descriptions say lifts them |
 | `hygiene.no_ci` | high/low | No workflows — high when Renovate is configured, since updates merge on faith |
 | `hygiene.no_readme` | medium | No README at the root |
 | `hygiene.no_license` | medium | Public repository with no detectable licence |

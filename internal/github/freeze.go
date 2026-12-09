@@ -8,8 +8,12 @@ import (
 
 	"github.com/jay-withers/repo-agent/internal/jv"
 	"github.com/jay-withers/repo-agent/internal/model"
+	"github.com/jay-withers/repo-agent/internal/pyfmt"
 	"github.com/jay-withers/repo-agent/internal/settings"
 )
+
+// FreezeWhyChars caps the description a finding quotes.
+const FreezeWhyChars = 160
 
 // RenovateFreeze reads the shared preset's Freeze rules, or nil where it could not.
 func RenovateFreeze(client *http.Client) *model.Freeze {
@@ -25,20 +29,30 @@ func RenovateFreeze(client *http.Client) *model.Freeze {
 
 // ParseFreezeRules summarises each packageRule that is switched off and whose
 // description starts "Freeze": the preset's own convention for a temporary hold.
-func ParseFreezeRules(text string) []string {
+func ParseFreezeRules(text string) []model.FreezeRule {
 	var preset map[string]any
 	if json.Unmarshal([]byte(text), &preset) != nil {
 		return nil
 	}
-	var rules []string
+	var rules []model.FreezeRule
 	for _, r := range jv.List(preset["packageRules"]) {
 		rule := jv.Obj(r)
 		if enabled, ok := rule["enabled"].(bool); !ok || enabled || !strings.HasPrefix(jv.Str(rule, "description"), "Freeze") {
 			continue
 		}
-		rules = append(rules, freezeSummary(rule))
+		rules = append(rules, model.FreezeRule{What: freezeSummary(rule), Why: firstSentence(jv.Str(rule, "description"))})
 	}
 	return rules
+}
+
+func firstSentence(text string) string {
+	if i := strings.Index(text, ". "); i >= 0 {
+		text = text[:i+1]
+	}
+	if cut, truncated := pyfmt.Truncate(text, FreezeWhyChars); truncated {
+		return strings.TrimSpace(cut) + "…"
+	}
+	return text
 }
 
 // freezeSummary is what a rule holds, qualified by where it looks: "terraform (mise)".

@@ -76,11 +76,16 @@ type Issue struct {
 	Body string
 }
 
-// Freeze is the shared Renovate preset's "Freeze" rules: one summary of what
-// each holds back, and the file they live in.
+// Freeze is the shared Renovate preset's "Freeze" rules and the file they live in.
 type Freeze struct {
 	Path  string
-	Rules []string
+	Rules []FreezeRule
+}
+
+// FreezeRule is what one rule holds back, and the first sentence of its description.
+type FreezeRule struct {
+	What string
+	Why  string
 }
 
 // RepoSnapshot is everything the checks may see. Checks are pure functions of it.
