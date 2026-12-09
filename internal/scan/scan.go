@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -139,9 +140,17 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		log.Warn(fmt.Sprintf("issues unavailable, continuing without them: %s", err))
 		issues = map[string][]any{}
 	}
+	presetRepo := settings.Get().FreezeRepo
+	var freeze *model.Freeze
+	if presetRepo != "" && slices.ContainsFunc(wanted, func(n string) bool { return strings.EqualFold(n, presetRepo) }) {
+		freeze = github.RenovateFreeze(client)
+	}
 	for i := range repos {
 		repos[i].CodeScanningAlerts = github.ParseAlerts(alerts[repos[i].FullName])
 		repos[i].OpenIssues = github.ParseIssues(issues[repos[i].FullName])
+		if strings.EqualFold(repos[i].FullName, presetRepo) {
+			repos[i].RenovateFreeze = freeze
+		}
 	}
 
 	details, err := github.RepoDetails(client, wanted)

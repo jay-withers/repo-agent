@@ -344,3 +344,41 @@ repos = {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestRenovateFreezeReadsThePresetAndFailsQuietly(t *testing.T) {
+	setup(t)
+	routes := tokenRoutes(nil, "2099-01-01T00:00:00Z")
+	var asked map[string]any
+	routes["POST /graphql"] = func(req *http.Request) (int, any) {
+		var body map[string]any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		asked, _ = body["variables"].(map[string]any)
+		return 200, map[string]any{"data": map[string]any{"repository": map[string]any{"object": map[string]any{
+			"text": `{"packageRules": [{"description": "Freeze x", "matchPackageNames": ["x"], "enabled": false}]}`,
+		}}}}
+	}
+	got := RenovateFreeze(&http.Client{Transport: &fake{routes: routes}})
+	if got == nil || got.Path != "terraform.json" || len(got.Rules) != 1 || got.Rules[0].What != "x" {
+		t.Errorf("got %+v", got)
+	}
+	if asked["owner"] != "jay-withers" || asked["name"] != "renovate" || asked["path"] != "HEAD:terraform.json" {
+		t.Errorf("asked %v", asked)
+	}
+
+	routes["POST /graphql"] = ok(map[string]any{"data": map[string]any{"repository": nil}})
+	if RenovateFreeze(&http.Client{Transport: &fake{routes: routes}}) != nil {
+		t.Error("no file is nil")
+	}
+	routes["POST /graphql"] = func(*http.Request) (int, any) { return 401, map[string]any{} }
+	if RenovateFreeze(&http.Client{Transport: &fake{routes: routes}}) != nil {
+		t.Error("unreadable is nil")
+	}
+	if RenovateFreeze(&http.Client{Transport: &fake{}}) != nil {
+		t.Error("no token is nil")
+	}
+	t.Setenv("FREEZE_REPO", "")
+	settings.Reset()
+	if RenovateFreeze(&http.Client{Transport: &fake{routes: routes}}) != nil {
+		t.Error("switched off is nil")
+	}
+}

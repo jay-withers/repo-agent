@@ -3,6 +3,7 @@ package checks
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,6 +18,10 @@ const (
 	PRBacklogCount       = 5
 	BacklogMinAgeDays    = 2
 	FirstUpdateGraceDays = 8
+	GoneQuietDays        = 28
+	SecurityPRDays       = 2
+	// MergedPRPage is the detail query's page of merged PRs.
+	MergedPRPage = 20
 )
 
 const renovatePRsURL = "/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Frenovate"
@@ -208,4 +213,103 @@ func configShape(config string) (map[string]bool, []string) {
 		}
 	}
 	return keys, extends
+}
+
+func onboardingOpen(s model.RepoSnapshot) bool {
+	for _, pr := range s.RenovatePRs() {
+		if isOnboarding(pr) {
+			return true
+		}
+	}
+	return false
+}
+
+// GoneQuiet catches the repository that worked once and stopped: the one
+// never_opened_a_pr cannot see. A repository Renovate never opened a PR in is
+// left to that check, and one younger than the window cannot have gone quiet.
+func GoneQuiet(s model.RepoSnapshot) []model.Finding {
+	if s.RenovateConfig == nil || s.MergedPRs == nil || onboardingOpen(s) ||
+		(s.RenovatePREver != nil && !*s.RenovatePREver) {
+		return nil
+	}
+	if repoAge := model.AgeDays(s.CreatedAt); repoAge == nil || *repoAge < GoneQuietDays {
+		return nil
+	}
+	var newest *int
+	for _, pr := range *s.MergedPRs {
+		if age := model.AgeDays(pr.MergedAt); pr.IsRenovate() && age != nil && (newest == nil || *age < *newest) {
+			newest = age
+		}
+	}
+	if newest != nil && *newest < GoneQuietDays {
+		return nil
+	}
+	// No Renovate merge on the page proves nothing when the page is full, or
+	// when Renovate is not known to have opened a PR here at all.
+	if newest == nil && (len(*s.MergedPRs) >= MergedPRPage || s.RenovatePREver == nil) {
+		return nil
+	}
+	said := fmt.Sprintf("None of the %d merged PR(s) here is Renovate's", len(*s.MergedPRs))
+	switch {
+	case newest != nil:
+		said = fmt.Sprintf("The last Renovate PR merged %d days ago", *newest)
+	case len(*s.MergedPRs) == 0:
+		said = "No pull request has ever been merged here"
+	}
+	return finding(s, "renovate.gone_quiet", "low", "Renovate has merged nothing for four weeks",
+		said+", though "+pyStr(s.RenovateConfigPath)+" is present and onboarded. The weekly "+
+			"preset should land something most weeks: check the Dependency Dashboard for "+
+			"updates parked under \"Awaiting Schedule\" or a run that stopped.",
+		s.URL+"/pulls?q=is%3Apr+is%3Amerged+author%3Aapp%2Frenovate", newest)
+}
+
+func isSecurityUpdate(pr model.PullRequest) bool {
+	return strings.HasSuffix(strings.TrimSpace(pr.Title), "[SECURITY]")
+}
+
+// SecurityPROpen: a vulnerability fix waiting is worse than any other update waiting.
+func SecurityPROpen(s model.RepoSnapshot) []model.Finding {
+	var open []model.PullRequest
+	var oldest *int
+	for _, pr := range s.RenovatePRs() {
+		age := model.AgeDays(pr.CreatedAt)
+		if isSecurityUpdate(pr) && age != nil && *age >= SecurityPRDays {
+			open = append(open, pr)
+			if oldest == nil || *age > *oldest {
+				oldest = age
+			}
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	named := make([]string, 0, min(maxNamed, len(open)))
+	for _, pr := range open[:min(maxNamed, len(open))] {
+		named = append(named, fmt.Sprintf("#%d %s", pr.Number, pyfmt.Repr(pr.Title)))
+	}
+	return finding(s, "renovate.security_pr_open", "high", fmt.Sprintf("%d Renovate security fix(es) not merged", len(open)),
+		strings.Join(named, ", ")+". Each fixes a published vulnerability; merge it, or find out "+
+			"why auto-merge has not.",
+		s.URL+renovatePRsURL, oldest)
+}
+
+// FreezeInPlace keeps a deliberate freeze from turning into a forgotten one.
+func FreezeInPlace(s model.RepoSnapshot) []model.Finding {
+	if s.RenovateFreeze == nil || len(s.RenovateFreeze.Rules) == 0 {
+		return nil
+	}
+	f := s.RenovateFreeze
+	var what, why []string
+	for _, r := range f.Rules {
+		what = append(what, r.What)
+		if r.Why != "" && !slices.Contains(why, r.Why) {
+			why = append(why, r.Why)
+		}
+	}
+	detail := f.Path + " disables updates for: " + strings.Join(what, "; ") + "."
+	if len(why) > 0 {
+		detail += " Each rule's description says what lifts it: " + quoted(why) + "."
+	}
+	return finding(s, "renovate.freeze_in_place", "low", fmt.Sprintf("%d Renovate freeze rule(s) in place", len(f.Rules)),
+		detail, fmt.Sprintf("%s/blob/%s/%s", s.URL, s.DefaultBranch, f.Path), nil)
 }

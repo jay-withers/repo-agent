@@ -12,14 +12,20 @@ var All = []Check{
 	// The cause of whatever BlockedPRs finds below it.
 	BuildFailed,
 	MissingConfig,
+	ConfigError,
 	OnboardingUnmerged,
+	DashboardProblems,
 	NeverOpenedAPR,
 	// Above StalledPRs: a PR that cannot merge holds back every update it carries.
+	SecurityPROpen,
 	BlockedPRs,
 	StalledPRs,
 	TerraformPending,
 	DeployPending,
 	DefaultConfigOnly,
+	PendingApproval,
+	GoneQuiet,
+	FreezeInPlace,
 	Unmanaged,
 	// A required check nothing reports blocks every PR.
 	UnreportableRequiredCheck,

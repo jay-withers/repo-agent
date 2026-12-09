@@ -38,6 +38,9 @@ type Settings struct {
 	IgnoreTopics  string
 	CatalogueRepo string
 	CataloguePath string
+	// The shared Renovate preset whose "Freeze" rules renovate.freeze_in_place reports.
+	FreezeRepo string
+	FreezePath string
 	// Empty switches history off.
 	StateContainerURL string
 	DigestEmailFrom   string
@@ -100,6 +103,8 @@ func Get() Settings {
 			IgnoreTopics:       get("IGNORE_TOPICS", "no-scan,tutorial"),
 			CatalogueRepo:      get("CATALOGUE_REPO", "jay-withers/github-repos"),
 			CataloguePath:      get("CATALOGUE_PATH", "terraform/terraform.tfvars"),
+			FreezeRepo:         get("FREEZE_REPO", "jay-withers/renovate"),
+			FreezePath:         get("FREEZE_PATH", "terraform.json"),
 			StateContainerURL:  get("STATE_CONTAINER_URL", ""),
 			DigestEmailFrom:    get("DIGEST_EMAIL_FROM", "repo-agent <onboarding@resend.dev>"),
 			LogLevel:           get("LOG_LEVEL", "INFO"),

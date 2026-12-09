@@ -280,6 +280,56 @@ not one that dies later — `stalled_prs` is the check for that. Dead-since-birt
 is the case worth the finding, because nothing else in the estate will ever
 mention it.
 
+## The Dependency Dashboard, and Renovate going quiet
+
+Renovate reports its own trouble in issues, which the agent already reads for
+[delivery](#delivery-what-the-shared-workflows-are-waiting-on), so the same
+one page of open issues answers these:
+
+- `renovate.config_error` (high) is Renovate's own *Action Required: Fix
+  Renovate Configuration* issue (authored by Renovate, like the Dashboard). While it is open Renovate does nothing in the
+  repository, so every other Renovate check there is describing a corpse.
+- `renovate.dashboard_problems` reads the Dependency Dashboard issue's
+  `## Repository problems` section (high: a `WARN:`/`ERROR:` line about the
+  whole run, such as missing vulnerability-alert access) and its `## Errored`
+  section (medium: single updates that failed and will be retried).
+- `renovate.pending_approval` (low) names the updates under `## Pending
+  Approval`, which open no PR until someone ticks them.
+- **Only the Dashboard keeps its text.** `parse.issues` keeps an issue's body
+  only when it is titled *Dependency Dashboard* and authored by Renovate, and
+  the checks pass on only the problem lines and update titles (HTML comments
+  and checkboxes stripped, "create all" buttons dropped), never the rest of
+  the Dashboard: findings go to DeepSeek.
+
+`renovate.gone_quiet` (low) catches the repository that worked and then
+stopped, which `never_opened_a_pr` cannot see by design. The detail query reads
+the 20 most recently updated merged PRs (GraphQL cannot order by `mergedAt`;
+updated is merged or later) with author and `mergedAt`. It fires when the
+newest Renovate-authored merge is 28+ days old. With no Renovate merge on the
+page it fires only when the page is not full (it holds every merge) and
+Renovate is known to have opened a PR here; a full page or an unknown history
+proves nothing, so it stays silent. It is also silent where the page could not
+be read, the repository is younger than 28 days, onboarding is unmerged, or
+Renovate never opened a PR at all (those are other checks' findings).
+
+`renovate.security_pr_open` (high) names a Renovate PR whose title ends
+`[SECURITY]` (Renovate's suffix for a vulnerability fix) once it is 2 days
+old: auto-merge should have taken it by then.
+
+## The Renovate freeze reminder
+
+`renovate.freeze_in_place` (low) is reported once, on the shared preset's own
+repository. The scan reads `FREEZE_PATH` (default `terraform.json`) from
+`FREEZE_REPO` (default `jay-withers/renovate`) with one small GraphQL query,
+as it reads the catalogue, and only when that repository is in the scan. Each
+`packageRule` with `enabled: false` whose description starts `Freeze` is
+summarised (`hashicorp/**`, `terraform (mise)`, `lockFileMaintenance
+(terraform)`), and the first sentence of each distinct description is quoted
+(capped at 160 characters), since the description is where the preset says
+what lifts the freeze. Other disabled rules are not freezes and are ignored. An
+unreadable file is logged and silent; it never fails the scan. The finding
+exists so a deliberate hold cannot become a forgotten one.
+
 ## The scan runs on Sunday, and that is load-bearing
 
 The estate's shared preset (`github>jay-withers/renovate`) opens pull requests
