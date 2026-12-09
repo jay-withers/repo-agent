@@ -243,11 +243,12 @@ func TestMergeDetailKeepsTheNewestReleasesInOrder(t *testing.T) {
 	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{
 		"releases": map[string]any{"nodes": []any{
 			map[string]any{"tagName": "v2", "publishedAt": "2026-12-02T00:00:00Z", "url": "https://github.com/o/a/releases/tag/v2"},
-			map[string]any{"tagName": "v1", "publishedAt": nil, "url": "https://github.com/o/a/releases/tag/v1"},
+			map[string]any{"tagName": "v1", "publishedAt": nil, "url": "https://github.com/o/a/releases/tag/v1", "isDraft": true, "isPrerelease": true},
 		}},
 	})
 	if len(s.Releases) != 2 || s.Releases[0].Tag != "v2" || s.Releases[0].PublishedAt == nil ||
-		s.Releases[0].URL != "https://github.com/o/a/releases/tag/v2" || s.Releases[1].PublishedAt != nil {
+		s.Releases[0].URL != "https://github.com/o/a/releases/tag/v2" || s.Releases[1].PublishedAt != nil ||
+		s.Releases[0].Draft || s.Releases[0].Prerelease || !s.Releases[1].Draft || !s.Releases[1].Prerelease {
 		t.Errorf("got %+v", s.Releases)
 	}
 	if *s.LastRelease != "v2" {
@@ -255,10 +256,10 @@ func TestMergeDetailKeepsTheNewestReleasesInOrder(t *testing.T) {
 	}
 }
 
-func TestDetailQueryAsksForTheNewestFiveReleasesWithTheirURL(t *testing.T) {
+func TestDetailQueryAsksForTheNewestReleasesWithTheirURLAndKind(t *testing.T) {
 	query, _ := DetailQuery([]string{"o/a"})
-	if !strings.Contains(query, "releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC})") ||
-		!strings.Contains(query, "nodes { tagName publishedAt url }") {
+	if !strings.Contains(query, fmt.Sprintf("releases(first: %d, orderBy: {field: CREATED_AT, direction: DESC})", ReleasePage)) ||
+		ReleasePage != 10 || !strings.Contains(query, "nodes { tagName publishedAt url isDraft isPrerelease }") {
 		t.Error(query)
 	}
 }

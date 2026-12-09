@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jay-withers/repo-agent/internal/github"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
 )
@@ -203,6 +205,50 @@ func TestReleasesShippedThisWeekAreListedButNeverSentOrSaved(t *testing.T) {
 	}
 	if got.prompt == "" || strings.Contains(got.prompt, url) || strings.Contains(string(store.saved), url) {
 		t.Error("a shipped release reached the prompt or the state")
+	}
+}
+
+func TestTheSharedWorkflowsLatestIsTheHighestStableVersion(t *testing.T) {
+	repos := []model.RepoSnapshot{{FullName: "o/a"}, {FullName: "jay-withers/workflows", Releases: []model.Release{
+		{Tag: "v2.0.0-rc.1", Prerelease: true},
+		{Tag: "v3.0.0", Draft: true},
+		{Tag: "v1.35.1"},
+		{Tag: "nightly"},
+		{Tag: "v1.40.0"},
+		{Tag: "v1.9.0"},
+	}}}
+	attachSharedWorkflows(repos, "jay-withers/workflows")
+	if repos[0].SharedWorkflows == nil || repos[0].SharedWorkflows.Latest != "v1.40.0" {
+		t.Errorf("got %+v", repos[0].SharedWorkflows)
+	}
+	unreleased := []model.RepoSnapshot{{FullName: "jay-withers/workflows", Releases: []model.Release{{Tag: "v1.0.0", Prerelease: true}}}}
+	if attachSharedWorkflows(unreleased, "jay-withers/workflows"); unreleased[0].SharedWorkflows != nil {
+		t.Error("no stable release, nothing to compare with")
+	}
+}
+
+func TestShippedThisWeekSkipsPrereleasesAndSaysWhenThePageIsFull(t *testing.T) {
+	now := time.Date(2026, 12, 6, 18, 0, 0, 0, time.UTC)
+	recent := model.Ptr(now.Add(-time.Hour))
+	page := func(last *time.Time) []model.Release {
+		var out []model.Release
+		for i := range github.ReleasePage {
+			out = append(out, model.Release{Tag: fmt.Sprintf("v%d", i), PublishedAt: recent})
+		}
+		out[len(out)-1].PublishedAt = last
+		return out
+	}
+	repos := []model.RepoSnapshot{
+		{FullName: "o/a", Releases: []model.Release{{Tag: "rc", PublishedAt: recent, Prerelease: true}, {Tag: "draft", PublishedAt: recent, Draft: true}, {Tag: "v1", PublishedAt: recent}}},
+		{FullName: "o/full", Releases: page(recent)},
+		{FullName: "o/older", Releases: page(model.Ptr(now.Add(-30 * 24 * time.Hour)))},
+	}
+	got := shippedThisWeek(repos, now)
+	if len(got) != 3 || len(got[0].Releases) != 1 || got[0].Releases[0].Tag != "v1" || got[0].More {
+		t.Fatalf("got %+v", got)
+	}
+	if !got[1].More || len(got[1].Releases) != github.ReleasePage || got[2].More || len(got[2].Releases) != github.ReleasePage-1 {
+		t.Errorf("full page %+v, older %+v", got[1], got[2])
 	}
 }
 

@@ -23,6 +23,9 @@ const PageSize = 100
 // MaxFileChars caps what one repository contributes to the triage prompt.
 const MaxFileChars = 8000
 
+// ReleasePage is the newest releases read per repository.
+const ReleasePage = 10
+
 // DetailBatchSize is repositories per GraphQL request: GraphQL scores the whole
 // document's potential node count, so batching every repository at once fails.
 const DetailBatchSize = 10
@@ -138,8 +141,8 @@ const repoFragment = `
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt url }
+    releases(first: %[5]d, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url isDraft isPrerelease }
     }
   }
 `
@@ -169,7 +172,7 @@ func DetailQuery(batch []string) (string, map[string]any) {
 		owner, name, _ := strings.Cut(fullName, "/")
 		variables[fmt.Sprintf("o%d", i)] = owner
 		variables[fmt.Sprintf("n%d", i)] = name
-		fragments = append(fragments, fmt.Sprintf(repoFragment, i, fmt.Sprintf("$o%d", i), fmt.Sprintf("$n%d", i), files))
+		fragments = append(fragments, fmt.Sprintf(repoFragment, i, fmt.Sprintf("$o%d", i), fmt.Sprintf("$n%d", i), files, ReleasePage))
 		signature = append(signature, fmt.Sprintf("$o%d: String!, $n%d: String!", i, i))
 	}
 	query := fmt.Sprintf("query RepoDetails(%s) {\n%s\n}", strings.Join(signature, ", "), strings.Join(fragments, ""))

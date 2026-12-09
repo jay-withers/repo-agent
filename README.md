@@ -44,8 +44,10 @@ call, and the digest goes out with its findings in severity order and no
 commentary.
 
 Under the findings, **Shipped this week** lists the releases each repository
-published in the seven days before the run. It is reported fact, like the
-repository list: never sent to the model, never counted, never saved.
+published in the seven days before the run, prereleases and drafts left out.
+The query reads each repository's newest ten releases, so a repository whose
+ten are all from this week is marked "… and more". It is reported fact, like
+the repository list: never sent to the model, never counted, never saved.
 
 Every digest ends with what the commentary cost and what is left to pay for the
 next one:
@@ -98,7 +100,7 @@ itself failed (an empty account answers 402); the subject stays as it is.
 | `security.open_code_scanning_alerts` | high/medium/low | Open code scanning alerts (CodeQL, and Trivy's image findings), graded by the worst; silent where code scanning has never run or the App lacks the permission |
 | `workflows.unpinned_actions` | high | Third-party action referenced by a mutable tag |
 | `workflows.unpinned_first_party_actions` | low | GitHub-owned action on a tag |
-| `workflows.outdated_shared_workflows` | low/medium | The oldest SHA pin to `jay-withers/workflows` (by its `# vX.Y.Z` comment) is a minor or more behind that repo's latest release; medium when a major behind. Patch lag is silent |
+| `workflows.outdated_shared_workflows` | low/medium | The oldest SHA pin to `jay-withers/workflows` (by its `# vX.Y.Z` comment) is a minor or more behind that repo's highest stable release; medium when a major behind. Patch lag is silent |
 | `workflows.retired_runners` | medium | Runner image GitHub has withdrawn or will |
 | `workflows.unscoped_token` | medium | No `permissions:` at the top or on every job, so the token takes the repo default |
 | `workflows.pull_request_target_checkout` | high | `pull_request_target` workflow handling the PR's own head |

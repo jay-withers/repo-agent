@@ -183,16 +183,18 @@ func PullRequestTargetCheckout(s model.RepoSnapshot) []model.Finding {
 		workflowsURL(s), nil)
 }
 
-type version [3]int
+// Version is a parsed vX.Y.Z, ordered by slices.Compare.
+type Version [3]int
 
-func (v version) String() string { return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2]) }
+func (v Version) String() string { return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2]) }
 
-func parseVersion(s string) (version, bool) {
+// ParseVersion reads vX.Y.Z or X.Y.Z, and nothing longer: a prerelease suffix fails.
+func ParseVersion(s string) (Version, bool) {
 	m := versionRe.FindStringSubmatch(s)
 	if m == nil {
-		return version{}, false
+		return Version{}, false
 	}
-	var v version
+	var v Version
 	for i := range v {
 		v[i], _ = strconv.Atoi(m[i+1])
 	}
@@ -207,11 +209,11 @@ func OutdatedSharedWorkflows(s model.RepoSnapshot) []model.Finding {
 	if shared == nil || strings.EqualFold(s.FullName, shared.Repo) {
 		return nil
 	}
-	latest, ok := parseVersion(shared.Latest)
+	latest, ok := ParseVersion(shared.Latest)
 	if !ok {
 		return nil
 	}
-	var oldest *version
+	var oldest *Version
 	where := map[string]bool{}
 	for _, w := range s.Workflows {
 		for _, line := range pyfmt.SplitLines(w.Text) {
@@ -220,7 +222,7 @@ func OutdatedSharedWorkflows(s model.RepoSnapshot) []model.Finding {
 				continue
 			}
 			_, comment, _ := strings.Cut(line, "#")
-			pin, ok := parseVersion(strings.TrimSpace(comment))
+			pin, ok := ParseVersion(strings.TrimSpace(comment))
 			if !ok {
 				continue
 			}

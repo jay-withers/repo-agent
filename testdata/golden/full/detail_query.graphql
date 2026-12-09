@@ -78,8 +78,8 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt url }
+    releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url isDraft isPrerelease }
     }
   }
 
@@ -161,8 +161,8 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt url }
+    releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url isDraft isPrerelease }
     }
   }
 
@@ -244,8 +244,8 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt url }
+    releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url isDraft isPrerelease }
     }
   }
 
@@ -327,8 +327,8 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt url }
+    releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url isDraft isPrerelease }
     }
   }
 
@@ -410,8 +410,8 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
         associatedPullRequests(states: OPEN) { totalCount }
       }
     }
-    releases(first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { tagName publishedAt url }
+    releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { tagName publishedAt url isDraft isPrerelease }
     }
   }
 

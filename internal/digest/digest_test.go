@@ -80,3 +80,12 @@ func TestTheFooterOfARunWithNoTriageCallGivesOnlyTheBalance(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestAFullPageOfShippedReleasesSaysThereMayBeMore(t *testing.T) {
+	r := shipped()
+	r.Shipped[0].More = true
+	if !strings.Contains(Text(r), "  o/a: v2.0.0, v1.9.0 … and more\n") ||
+		!strings.Contains(HTML(r), ">v2.0.0</a>, v1.9.0 … and more</li>") {
+		t.Errorf("text:\n%s\nhtml %s", Text(r), HTML(r))
+	}
+}

@@ -68,6 +68,13 @@ func lowBalance(r model.ScanResult) string {
 	return "DeepSeek balance is $" + *r.Usage.BalanceUSD + ": triage stops when it runs out. Top it up."
 }
 
+func andMore(x model.Shipped) string {
+	if x.More {
+		return " … and more"
+	}
+	return ""
+}
+
 // Text is the plain-text body, and what `repoagent render` prints.
 func Text(r model.ScanResult) string {
 	var lines []string
@@ -112,7 +119,7 @@ func Text(r model.ScanResult) string {
 			for i, rel := range x.Releases {
 				tags[i] = rel.Tag
 			}
-			lines = append(lines, fmt.Sprintf("  %s: %s", x.Repo, strings.Join(tags, ", ")))
+			lines = append(lines, fmt.Sprintf("  %s: %s%s", x.Repo, strings.Join(tags, ", "), andMore(x)))
 		}
 		lines = append(lines, "")
 	}
@@ -227,7 +234,7 @@ func HTML(r model.ScanResult) string {
 					tags[i] = "<a href='" + esc(rel.URL) + "'>" + tags[i] + "</a>"
 				}
 			}
-			items.WriteString("<li>" + esc(x.Repo) + ": " + strings.Join(tags, ", ") + "</li>")
+			items.WriteString("<li>" + esc(x.Repo) + ": " + strings.Join(tags, ", ") + andMore(x) + "</li>")
 		}
 		shipped = "<h2 style='font-size:16px'>Shipped this week</h2><ul>" + items.String() + "</ul>"
 	}

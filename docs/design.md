@@ -148,8 +148,8 @@ fails on the address.
 
 **Checks are pure `func(model.RepoSnapshot) []model.Finding` functions in
 `internal/checks`, and they establish every fact the digest reports.** They do
-no I/O, so they are tested by constructing a snapshot directly, and the golden
-fixtures fire every one of them.
+no I/O, so each has its own unit tests that construct a snapshot directly. The
+golden fixtures pin the shape of the output, not every check.
 Keep them pure. The moment a check fetches something it needs a transport, and
 the test suite stops being literals.
 

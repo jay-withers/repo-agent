@@ -190,14 +190,25 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	return repos, ignored, nil
 }
 
-// attachSharedWorkflows gives every snapshot the shared workflows' latest
-// release, read from that repository's own snapshot, so the check stays pure.
+// attachSharedWorkflows gives every snapshot the shared workflows' highest
+// stable release, read from that repository's own snapshot, so the check stays pure.
 func attachSharedWorkflows(repos []model.RepoSnapshot, sharedRepo string) {
 	i := slices.IndexFunc(repos, func(r model.RepoSnapshot) bool { return strings.EqualFold(r.FullName, sharedRepo) })
-	if i < 0 || repos[i].LastRelease == nil {
+	if i < 0 {
 		return
 	}
-	shared := &model.SharedWorkflows{Repo: repos[i].FullName, Latest: *repos[i].LastRelease}
+	var latest *model.Release
+	var highest checks.Version
+	for j, rel := range repos[i].Releases {
+		v, ok := checks.ParseVersion(rel.Tag)
+		if ok && !rel.Draft && !rel.Prerelease && (latest == nil || slices.Compare(v[:], highest[:]) > 0) {
+			latest, highest = &repos[i].Releases[j], v
+		}
+	}
+	if latest == nil {
+		return
+	}
+	shared := &model.SharedWorkflows{Repo: repos[i].FullName, Latest: latest.Tag}
 	for j := range repos {
 		repos[j].SharedWorkflows = shared
 	}
@@ -229,14 +240,19 @@ const ShippedWindow = 7 * 24 * time.Hour
 func shippedThisWeek(repos []model.RepoSnapshot, now time.Time) []model.Shipped {
 	var out []model.Shipped
 	for _, r := range repos {
+		inWindow := func(rel model.Release) bool {
+			return rel.PublishedAt != nil && !rel.PublishedAt.Before(now.Add(-ShippedWindow))
+		}
 		var recent []model.Release
 		for _, rel := range r.Releases {
-			if rel.PublishedAt != nil && !rel.PublishedAt.Before(now.Add(-ShippedWindow)) {
+			if inWindow(rel) && !rel.Draft && !rel.Prerelease {
 				recent = append(recent, rel)
 			}
 		}
 		if len(recent) > 0 {
-			out = append(out, model.Shipped{Repo: r.FullName, Releases: recent})
+			// A full page whose oldest is still this week may not be the whole week.
+			more := len(r.Releases) == github.ReleasePage && inWindow(r.Releases[len(r.Releases)-1])
+			out = append(out, model.Shipped{Repo: r.FullName, Releases: recent, More: more})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Repo < out[j].Repo })

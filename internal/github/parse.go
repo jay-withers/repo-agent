@@ -191,6 +191,7 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 		node := jv.Obj(n)
 		s.Releases = append(s.Releases, model.Release{
 			Tag: jv.Str(node, "tagName"), PublishedAt: Timestamp(node["publishedAt"]), URL: jv.Str(node, "url"),
+			Draft: jv.Bool(node, "isDraft"), Prerelease: jv.Bool(node, "isPrerelease"),
 		})
 	}
 	release := map[string]any{}

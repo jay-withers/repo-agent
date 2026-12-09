@@ -185,13 +185,15 @@ repository's secrets is not.
 
 `workflows.outdated_shared_workflows` compares each repository's pins to
 `SHARED_WORKFLOWS_REPO` (default `jay-withers/workflows`) with that
-repository's latest release, which the detail query already fetched: the scan
-attaches it to every snapshot after the merge, as it attaches the catalogue, so
+repository's latest release, which the detail query already fetched: the
+highest `vX.Y.Z` among its newest ten releases, drafts and prereleases skipped,
+not simply the newest created. The scan attaches it to every snapshot after the
+merge, as it attaches the catalogue, so
 the check stays pure. Only SHA pins carrying a `# vX.Y.Z` comment count, the
 oldest decides, and the finding names the workflows holding it. **Patch lag is
 silent**: Renovate moves these pins every week, so a patch behind is just
 Monday. A minor behind is low, a major medium. Silent when the latest release
-is unknown (the shared repository was not scanned or has none), when nothing
+is unknown (the shared repository was not scanned or has no stable release), when nothing
 is pinned, and on the shared repository itself.
 
 `container.*` reads the **root `Dockerfile` only**, because that is the only
