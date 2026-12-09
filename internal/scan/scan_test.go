@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jay-withers/repo-agent/internal/github"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
 )
@@ -83,5 +87,190 @@ func TestTheFreezeIsNotReadWhenThePresetIsNotScanned(t *testing.T) {
 	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, false)
 	if err != nil || len(freezeFindings(result)) != 0 || got.freezeReads != 0 {
 		t.Errorf("err %v, %d read(s)", err, got.freezeReads)
+	}
+}
+
+const workflowsRepo = `{"name": "workflows", "full_name": "jay-withers/workflows", "default_branch": "main",
+	"archived": false, "created_at": "2025-10-25T18:00:00Z", "topics": [], "description": "w",
+	"html_url": "https://github.com/jay-withers/workflows"}`
+
+// editDetail rewrites one repository's canned detail reply.
+func editDetail(t *testing.T, fx *fixture, name string, edit func(map[string]any)) {
+	t.Helper()
+	detail := map[string]any{}
+	if raw, ok := fx.Details[name]; ok {
+		if err := json.Unmarshal(raw, &detail); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit(detail)
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.Details[name] = raw
+}
+
+func findingsOf(result model.ScanResult, check string) []model.Finding {
+	var out []model.Finding
+	for _, f := range result.Findings {
+		if f.Check == check {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func TestTheSharedWorkflowsLatestReleaseReachesEveryRepository(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	fx.Repos = append(fx.Repos, json.RawMessage(workflowsRepo))
+	editDetail(t, &fx, "jay-withers/workflows", func(d map[string]any) {
+		d["nameWithOwner"] = "jay-withers/workflows"
+		d["releases"] = map[string]any{"nodes": []any{map[string]any{"tagName": "v1.35.0", "publishedAt": "2026-11-01T00:00:00Z"}}}
+	})
+	editDetail(t, &fx, "jay-withers/delta", func(d map[string]any) {
+		d["workflows"] = map[string]any{"entries": []any{map[string]any{"name": "ci.yml", "object": map[string]any{"text": "on: push\npermissions: {}\njobs:\n  test:\n" +
+			"    uses: jay-withers/workflows/.github/workflows/go.yml@0123456789abcdef0123456789abcdef01234567 # v1.30.0\n"}}}}
+	})
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range result.Repos {
+		if r.SharedWorkflows == nil || r.SharedWorkflows.Latest != "v1.35.0" || r.SharedWorkflows.Repo != "jay-withers/workflows" {
+			t.Errorf("%s: %+v", r.FullName, r.SharedWorkflows)
+		}
+	}
+	found := findingsOf(result, "workflows.outdated_shared_workflows")
+	if len(found) != 1 || found[0].Repo != "jay-withers/delta" {
+		t.Errorf("got %+v", found)
+	}
+}
+
+func TestWithoutTheSharedWorkflowsRepositoryNothingIsAttached(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range result.Repos {
+		if r.SharedWorkflows != nil {
+			t.Errorf("%s: %+v", r.FullName, r.SharedWorkflows)
+		}
+	}
+}
+
+func TestRunsOnTheDefaultBranchReachTheChecks(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	fx.Permissions["actions"] = "read"
+	fx.Runs = map[string]json.RawMessage{"jay-withers/delta": json.RawMessage(`{"total_count": 1, "workflow_runs": [
+		{"name": "ci", "path": ".github/workflows/ci.yml", "event": "push", "head_repository": {"full_name": "jay-withers/delta"},
+		 "conclusion": "failure", "created_at": "2026-11-27T18:00:00Z",
+		 "html_url": "https://github.com/jay-withers/delta/actions/runs/9"}]}`)}
+	got := &captured{}
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := findingsOf(result, "delivery.failing_on_main")
+	if len(found) != 1 || found[0].Repo != "jay-withers/delta" || *found[0].AgeDays != 2 {
+		t.Errorf("got %+v", found)
+	}
+	if len(got.runsBranches) == 0 || slices.ContainsFunc(got.runsBranches, func(b string) bool { return b != "main" }) {
+		t.Errorf("branches asked: %v", got.runsBranches)
+	}
+}
+
+func TestReleasesShippedThisWeekAreListedButNeverSentOrSaved(t *testing.T) {
+	fx := loadFixture(t, "full")
+	store := setupScenario(t, fx)
+	url := "https://github.com/jay-withers/delta/releases/tag/v0.4.0"
+	editDetail(t, &fx, "jay-withers/delta", func(d map[string]any) {
+		d["releases"] = map[string]any{"nodes": []any{
+			map[string]any{"tagName": "v0.4.0", "publishedAt": "2026-11-27T18:00:00Z", "url": url},
+			map[string]any{"tagName": "v0.3.0", "publishedAt": "2026-11-01T18:00:00Z", "url": "old"},
+		}}
+	})
+	got := &captured{}
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Shipped) != 1 || result.Shipped[0].Repo != "jay-withers/delta" ||
+		len(result.Shipped[0].Releases) != 1 || result.Shipped[0].Releases[0].URL != url {
+		t.Errorf("shipped %+v", result.Shipped)
+	}
+	if got.prompt == "" || strings.Contains(got.prompt, url) || strings.Contains(string(store.saved), url) {
+		t.Error("a shipped release reached the prompt or the state")
+	}
+}
+
+func TestTheSharedWorkflowsLatestIsTheHighestStableVersion(t *testing.T) {
+	repos := []model.RepoSnapshot{{FullName: "o/a"}, {FullName: "jay-withers/workflows", Releases: []model.Release{
+		{Tag: "v2.0.0-rc.1", Prerelease: true},
+		{Tag: "v3.0.0", Draft: true},
+		{Tag: "v1.35.1"},
+		{Tag: "nightly"},
+		{Tag: "v1.40.0"},
+		{Tag: "v1.9.0"},
+	}}}
+	attachSharedWorkflows(repos, "jay-withers/workflows")
+	if repos[0].SharedWorkflows == nil || repos[0].SharedWorkflows.Latest != "v1.40.0" {
+		t.Errorf("got %+v", repos[0].SharedWorkflows)
+	}
+	unreleased := []model.RepoSnapshot{{FullName: "jay-withers/workflows", Releases: []model.Release{{Tag: "v1.0.0", Prerelease: true}}}}
+	if attachSharedWorkflows(unreleased, "jay-withers/workflows"); unreleased[0].SharedWorkflows != nil {
+		t.Error("no stable release, nothing to compare with")
+	}
+}
+
+func TestShippedThisWeekSkipsPrereleasesAndSaysWhenThePageIsFull(t *testing.T) {
+	now := time.Date(2026, 12, 6, 18, 0, 0, 0, time.UTC)
+	recent := model.Ptr(now.Add(-time.Hour))
+	page := func(last *time.Time) []model.Release {
+		var out []model.Release
+		for i := range github.ReleasePage {
+			out = append(out, model.Release{Tag: fmt.Sprintf("v%d", i), PublishedAt: recent})
+		}
+		out[len(out)-1].PublishedAt = last
+		return out
+	}
+	repos := []model.RepoSnapshot{
+		{FullName: "o/a", Releases: []model.Release{{Tag: "rc", PublishedAt: recent, Prerelease: true}, {Tag: "draft", PublishedAt: recent, Draft: true}, {Tag: "v1", PublishedAt: recent}}},
+		{FullName: "o/full", Releases: page(recent)},
+		{FullName: "o/older", Releases: page(model.Ptr(now.Add(-30 * 24 * time.Hour)))},
+	}
+	got := shippedThisWeek(repos, now)
+	if len(got) != 3 || len(got[0].Releases) != 1 || got[0].Releases[0].Tag != "v1" || got[0].More {
+		t.Fatalf("got %+v", got)
+	}
+	if !got[1].More || len(got[1].Releases) != github.ReleasePage || got[2].More || len(got[2].Releases) != github.ReleasePage-1 {
+		t.Errorf("full page %+v, older %+v", got[1], got[2])
+	}
+}
+
+func TestShippedThisWeekIsTheSevenDaysBeforeTheRunByRepository(t *testing.T) {
+	now := time.Date(2026, 12, 6, 18, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { return model.Ptr(now.Add(-d)) }
+	day := 24 * time.Hour
+	repos := []model.RepoSnapshot{
+		{FullName: "o/b", Releases: []model.Release{{Tag: "b2", PublishedAt: at(time.Hour)}, {Tag: "b1", PublishedAt: at(7 * day)}, {Tag: "b0", PublishedAt: at(7*day + time.Second)}}},
+		{FullName: "o/a", Releases: []model.Release{{Tag: "draft"}, {Tag: "a1", PublishedAt: at(3 * day)}}},
+		{FullName: "o/c", Releases: []model.Release{{Tag: "c1", PublishedAt: at(30 * day)}}},
+		{FullName: "o/d"},
+	}
+	got := shippedThisWeek(repos, now)
+	if len(got) != 2 || got[0].Repo != "o/a" || got[1].Repo != "o/b" {
+		t.Fatalf("got %+v", got)
+	}
+	if len(got[0].Releases) != 1 || got[0].Releases[0].Tag != "a1" ||
+		len(got[1].Releases) != 2 || got[1].Releases[0].Tag != "b2" || got[1].Releases[1].Tag != "b1" {
+		t.Errorf("got %+v", got)
+	}
+	if shippedThisWeek(repos[2:], now) != nil {
+		t.Error("nothing shipped is nothing listed")
 	}
 }

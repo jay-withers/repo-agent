@@ -191,21 +191,24 @@ func ParseReply(content string) (Reply, error) {
 // Triage reorders findings and summarises them, or passes them through unchanged:
 // a failed call costs the digest its commentary, never its findings.
 func Triage(client *http.Client, findings []model.Finding, repos []model.RepoSnapshot) (model.TriageOutcome, error) {
-	if len(findings) == 0 {
-		return model.TriageOutcome{Findings: findings}, nil
-	}
 	key, err := settings.OptionalSecret("DEEPSEEK-API-KEY")
 	if err != nil {
 		return model.TriageOutcome{}, err
 	}
 	if key == "" {
-		log.Info("no DEEPSEEK-API-KEY, skipping triage")
+		if len(findings) > 0 {
+			log.Info("no DEEPSEEK-API-KEY, skipping triage")
+		}
 		return model.TriageOutcome{Findings: findings}, nil
+	}
+	if len(findings) == 0 {
+		return model.TriageOutcome{Findings: findings, Usage: balanceOnly(client, key)}, nil
 	}
 	reply, usage, err := ask(client, key, UserPrompt(findings, repos))
 	if err != nil {
 		log.Warn(fmt.Sprintf("triage failed, reporting findings unordered: %s", err))
-		return model.TriageOutcome{Findings: findings}, nil
+		// An empty account answers 402, and that is when the balance matters most.
+		return model.TriageOutcome{Findings: findings, Usage: balanceOnly(client, key)}, nil
 	}
 	usage = withBalance(client, usage, key)
 	return model.TriageOutcome{
@@ -320,6 +323,15 @@ func IsPeak(t time.Time) bool {
 	return false
 }
 
+// balanceOnly is usage with no call in it, or nil when the balance is unreadable too.
+func balanceOnly(client *http.Client, key string) *model.TriageUsage {
+	usage := withBalance(client, model.TriageUsage{}, key)
+	if usage.BalanceUSD == nil {
+		return nil
+	}
+	return &usage
+}
+
 // withBalance never fails: the balance is left absent instead.
 func withBalance(client *http.Client, usage model.TriageUsage, key string) model.TriageUsage {
 	raw, err := fetch.GetJSON(client, settings.Get().DeepSeekAPIURL+"/user/balance",
@@ -341,6 +353,7 @@ func withBalance(client *http.Client, usage model.TriageUsage, key string) model
 			balance = pyNumber(v)
 		}
 		if f, err := strconv.ParseFloat(balance, 64); err == nil && f < LowBalanceUSD {
+			usage.LowBalance = true
 			log.Warn(fmt.Sprintf("DeepSeek balance is $%s — triage will stop when it runs out", balance))
 		}
 		usage.BalanceUSD = &balance

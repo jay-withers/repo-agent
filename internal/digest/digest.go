@@ -60,9 +60,28 @@ func flags(repo model.RepoSnapshot) []string {
 	return f
 }
 
+// lowBalance warns before an empty account silently ends triage.
+func lowBalance(r model.ScanResult) string {
+	if r.Usage == nil || !r.Usage.LowBalance || r.Usage.BalanceUSD == nil {
+		return ""
+	}
+	return "DeepSeek balance is $" + *r.Usage.BalanceUSD + ": triage stops when it runs out. Top it up."
+}
+
+func andMore(x model.Shipped) string {
+	if x.More {
+		return " … and more"
+	}
+	return ""
+}
+
 // Text is the plain-text body, and what `repoagent render` prints.
 func Text(r model.ScanResult) string {
-	lines := []string{fmt.Sprintf("Scanned %d repositories.", len(r.Repos)), ""}
+	var lines []string
+	if banner := lowBalance(r); banner != "" {
+		lines = append(lines, banner, "")
+	}
+	lines = append(lines, fmt.Sprintf("Scanned %d repositories.", len(r.Repos)), "")
 	if r.Summary != "" {
 		lines = append(lines, r.Summary, "")
 	}
@@ -92,6 +111,17 @@ func Text(r model.ScanResult) string {
 		lines = append(lines, "")
 	} else {
 		lines = append(lines, "No findings.", "")
+	}
+	if len(r.Shipped) > 0 {
+		lines = append(lines, "Shipped this week:")
+		for _, x := range r.Shipped {
+			tags := make([]string, len(x.Releases))
+			for i, rel := range x.Releases {
+				tags[i] = rel.Tag
+			}
+			lines = append(lines, fmt.Sprintf("  %s: %s%s", x.Repo, strings.Join(tags, ", "), andMore(x)))
+		}
+		lines = append(lines, "")
 	}
 	if len(r.Resolved) > 0 {
 		lines = append(lines, fmt.Sprintf("Resolved since last run (%d):", len(r.Resolved)))
@@ -138,6 +168,14 @@ func Text(r model.ScanResult) string {
 
 // TriageFooter's cost is an estimate (so `~`); the balance is DeepSeek's own.
 func TriageFooter(u model.TriageUsage) string {
+	// No call was made or it failed: only the balance was read.
+	if u.Model == "" {
+		balance := "unknown"
+		if u.BalanceUSD != nil {
+			balance = *u.BalanceUSD
+		}
+		return "DeepSeek $" + balance + " left"
+	}
 	parts := []string{
 		"triage " + u.Model,
 		fmt.Sprintf("%s in (%s cached) / %s out", pyfmt.Thousands(u.PromptTokens()),
@@ -177,6 +215,28 @@ func HTML(r model.ScanResult) string {
 				"font-size:12px; color:#444'>" + esc(t) + "</span>"
 		}
 		summary += "<p style='margin:12px 0'>" + strings.Join(chips, " ") + "</p>"
+	}
+
+	banner := ""
+	if text := lowBalance(r); text != "" {
+		banner = "<p style='background:#fff4e5; border-left:3px solid #e69500; " +
+			"padding:8px 12px; margin:0 0 12px'>" + esc(text) + "</p>"
+	}
+
+	shipped := ""
+	if len(r.Shipped) > 0 {
+		var items strings.Builder
+		for _, x := range r.Shipped {
+			tags := make([]string, len(x.Releases))
+			for i, rel := range x.Releases {
+				tags[i] = esc(rel.Tag)
+				if rel.URL != "" {
+					tags[i] = "<a href='" + esc(rel.URL) + "'>" + tags[i] + "</a>"
+				}
+			}
+			items.WriteString("<li>" + esc(x.Repo) + ": " + strings.Join(tags, ", ") + andMore(x) + "</li>")
+		}
+		shipped = "<h2 style='font-size:16px'>Shipped this week</h2><ul>" + items.String() + "</ul>"
 	}
 
 	resolved := ""
@@ -244,9 +304,9 @@ func HTML(r model.ScanResult) string {
 	if r.Usage != nil {
 		footer = "<br>" + esc(TriageFooter(*r.Usage))
 	}
-	return `<div style="` + style + `">` +
+	return `<div style="` + style + `">` + banner +
 		fmt.Sprintf("<p>Scanned <strong>%d</strong> repositories.</p>", len(r.Repos)) +
-		summary + findings + resolved + suggestions + suppressed + ignored +
+		summary + findings + shipped + resolved + suggestions + suppressed + ignored +
 		"<h2 style='font-size:16px'>Repositories</h2>" +
 		"<table style='border-collapse:collapse'>" + rows.String() + "</table>" +
 		"<p style='color:#888; font-size:12px'>repo-agent " + esc(r.ImageTag) + footer + "</p>" +

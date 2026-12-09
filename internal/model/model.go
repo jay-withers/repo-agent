@@ -88,6 +88,33 @@ type FreezeRule struct {
 	Why  string
 }
 
+// Release is one published release.
+type Release struct {
+	Tag         string
+	PublishedAt *time.Time
+	URL         string
+	Draft       bool
+	Prerelease  bool
+}
+
+// WorkflowRun is one Actions run on the default branch.
+type WorkflowRun struct {
+	Workflow string
+	// The workflow file, `.github/workflows/<file>`, or `dynamic/...` for GitHub's own.
+	Path       string
+	Event      string
+	HeadRepo   string
+	Conclusion string
+	CreatedAt  *time.Time
+	URL        string
+}
+
+// SharedWorkflows is the reusable-workflows repository and its latest release tag.
+type SharedWorkflows struct {
+	Repo   string
+	Latest string
+}
+
 // RepoSnapshot is everything the checks may see. Checks are pure functions of it.
 type RepoSnapshot struct {
 	Name          string
@@ -122,12 +149,18 @@ type RepoSnapshot struct {
 	RenovatePREver       *bool
 	LastRelease          *string
 	LastReleaseAt        *time.Time
-	CodeScanningAlerts   *[]CodeScanningAlert
-	OpenIssues           *[]Issue
+	// The newest few releases, newest first.
+	Releases           []Release
+	CodeScanningAlerts *[]CodeScanningAlert
+	OpenIssues         *[]Issue
 	// The most recently merged pull requests, one page.
 	MergedPRs *[]PullRequest
 	// Set only on the shared preset's own repository, and only when it was read.
 	RenovateFreeze *Freeze
+	// One page of runs on the default branch, newest first.
+	RunsOnMain *[]WorkflowRun
+	// Nil when the shared workflows' latest release is unknown.
+	SharedWorkflows *SharedWorkflows
 }
 
 // RenovatePRs are the open pull requests Renovate opened.
@@ -182,6 +215,7 @@ type TriageUsage struct {
 	Peak             bool
 	CostUSD          *float64
 	BalanceUSD       *string
+	LowBalance       bool
 }
 
 // PromptTokens is hit plus miss.
@@ -209,6 +243,15 @@ type Resolved struct {
 	Title string
 }
 
+// Shipped is one repository's releases published in the week before the run, newest first.
+// Facts for the reader only: never sent to the model, never written to state.
+type Shipped struct {
+	Repo     string
+	Releases []Release
+	// The page was all inside the week, so there may be more.
+	More bool
+}
+
 // Ignored is a repository skipped by topic, and the topic that matched.
 type Ignored struct {
 	FullName string
@@ -228,6 +271,7 @@ type ScanResult struct {
 	Suggestions     []Suggestion
 	Ignored         []Ignored
 	SuppressedCount int
+	Shipped         []Shipped
 }
 
 // Ptr returns a pointer to v, for the optional fields.

@@ -148,8 +148,8 @@ fails on the address.
 
 **Checks are pure `func(model.RepoSnapshot) []model.Finding` functions in
 `internal/checks`, and they establish every fact the digest reports.** They do
-no I/O, so they are tested by constructing a snapshot directly, and the golden
-fixtures fire every one of them.
+no I/O, so each has its own unit tests that construct a snapshot directly. The
+golden fixtures pin the shape of the output, not every check.
 Keep them pure. The moment a check fetches something it needs a transport, and
 the test suite stops being literals.
 
@@ -224,7 +224,11 @@ $<balance> left`. Two different kinds of number, deliberately marked differently
 - **The balance is not**, because it comes from `GET /user/balance`. That is the
   number to trust, and the reason the extra weekly request is worth making: a
   job that quietly stops triaging on a 402 is exactly the silent failure this
-  agent exists to catch. Below `LOW_BALANCE_USD` it logs a warning.
+  agent exists to catch. Below `LowBalanceUSD` it logs a warning and the
+  digest opens with a line giving the balance (`TriageUsage.LowBalance`); the
+  subject does not change. The balance is also read when the call fails or
+  there is nothing to triage, since a 402 is when it matters most; the footer
+  then gives only the balance.
 
 Cache hits cost **fifty times less** than misses, so the two are tracked
 separately rather than as one `prompt_tokens`. Where a response omits the
@@ -259,7 +263,7 @@ interpolated: `") { evil }` is a legal GitHub repository name.
 
 **`branchProtectionRules` and `vulnerabilityAlerts` are deliberately absent**
 from that query. Both need permissions beyond the App's read-only
-metadata/contents/pull-requests/code-scanning/issues set, and GraphQL reports a permission failure
+metadata/contents/pull-requests/code-scanning/issues/actions set, and GraphQL reports a permission failure
 as an `errors` entry — which `fetch.GraphQL` turns into an error that
 fails the whole batch, not just the field. Adding either means widening the App
 first.
@@ -271,8 +275,8 @@ alone still reports every repository and every hygiene finding.
 (`iss` = app id, `iat` backdated 60s for clock skew, `exp` ≤ 600s or GitHub
 401s) → `GET /app/installations` → `POST /app/installations/{id}/access_tokens`
 → a `ghs_…` token good for an hour, cached until two minutes before it
-expires, with the permissions GitHub granted it (which is how the alerts and
-issues reads know to skip a permission the App lacks). All App permissions are
+expires, with the permissions GitHub granted it (which is how the alerts,
+issues and workflow-run reads know to skip a permission the App lacks). All App permissions are
 read-only; it is installed on all repositories so a new repo is covered with no
 config change.
 

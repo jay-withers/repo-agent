@@ -183,6 +183,19 @@ references `github.event.pull_request.head`. A bare `pull_request_target` is
 legitimate (labelling, commenting). Running the author's code with the base
 repository's secrets is not.
 
+`workflows.outdated_shared_workflows` compares each repository's pins to
+`SHARED_WORKFLOWS_REPO` (default `jay-withers/workflows`) with that
+repository's latest release, which the detail query already fetched: the
+highest `vX.Y.Z` among its newest ten releases, drafts and prereleases skipped,
+not simply the newest created. The scan attaches it to every snapshot after the
+merge, as it attaches the catalogue, so
+the check stays pure. Only SHA pins carrying a `# vX.Y.Z` comment count, the
+oldest decides, and the finding names the workflows holding it. **Patch lag is
+silent**: Renovate moves these pins every week, so a patch behind is just
+Monday. A minor behind is low, a major medium. Silent when the latest release
+is unknown (the shared repository was not scanned or has no stable release), when nothing
+is pinned, and on the shared repository itself.
+
 `container.*` reads the **root `Dockerfile` only**, because that is the only
 one fetched. Most of the estate passes both checks already, so they guard
 against regressions in repositories that did not start from the template.
@@ -216,6 +229,35 @@ closes it). Creating any of them emails the owner once, and the digest is the we
   silent. `/issues` lists pull requests too; `parse.issues` drops them.
 - `OpenIssues` is a tri-state like `CodeScanningAlerts`: nil (no
   permission, or the request failed) must never read as "no failed deploys".
+
+### Failing on main without an issue
+
+`delivery.failing_on_main` (medium) covers the failures the label issues do
+not: a CI or tag workflow that went red on the default branch and opened
+nothing. The scan reads one page of runs per repository over REST
+(`GET /repos/{r}/actions/runs?branch=<default>&per_page=100`), gated on the
+App's **Actions** permission like the reads above, and `RunsOnMain` is a
+tri-state: nil stays silent.
+
+- **Each workflow's latest *finished* run decides**, keyed by its file path,
+  not its display name. `failure`, `timed_out` and `startup_failure` are red;
+  cancelled, skipped, neutral, action_required and unfinished runs are passed
+  over, so a cancelled re-run does not hide a failure.
+- Only the repository's own push, schedule and dispatch runs count: a fork's
+  pull request from a branch named `main`, and any `pull_request` or
+  `pull_request_target` run, are ignored. A workflow whose file is no longer in
+  `.github/workflows` is ignored too; GitHub's own `dynamic/` workflows (CodeQL
+  default setup) are kept.
+- **The page is the newest 100 runs.** A workflow whose last run fell off it
+  is unknown and reads as green.
+- The age is how long it has been red: back to the oldest failure after the
+  workflow's last success on the page, so the page caps it.
+- **An open `deploy-failed` or `build-failed` issue hides only the workflows
+  that open it**: callers of `terraform-deploy.yml`,
+  `container-apps-deploy.yml` or `container-apps-deploy-stages.yml` for
+  `deploy-failed`, callers of `docker.yml` that set `failure-issue` for
+  `build-failed`. Those checks already report them; every other workflow is
+  still reported.
 
 ## Renovate PRs that cannot merge
 

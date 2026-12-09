@@ -185,8 +185,17 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 	s.RenovatePREver = renovatePREver(detail, s.OpenPRs)
 	s.MergedPRs = mergedPRs(detail["mergedPullRequests"])
 
+	releases := jv.List(jv.Obj(detail["releases"])["nodes"])
+	s.Releases = nil
+	for _, n := range releases {
+		node := jv.Obj(n)
+		s.Releases = append(s.Releases, model.Release{
+			Tag: jv.Str(node, "tagName"), PublishedAt: Timestamp(node["publishedAt"]), URL: jv.Str(node, "url"),
+			Draft: jv.Bool(node, "isDraft"), Prerelease: jv.Bool(node, "isPrerelease"),
+		})
+	}
 	release := map[string]any{}
-	if releases := jv.List(jv.Obj(detail["releases"])["nodes"]); len(releases) > 0 {
+	if len(releases) > 0 {
 		release = jv.Obj(releases[0])
 	}
 	s.LastRelease = jv.StrPtr(release, "tagName")
@@ -277,4 +286,28 @@ func blobText(node any, capped bool) *string {
 		return model.Ptr(cut + "\n… [truncated]")
 	}
 	return &text
+}
+
+// ParseRuns builds runs from one /actions/runs page, keeping nil as nil.
+func ParseRuns(raw []any) *[]model.WorkflowRun {
+	if raw == nil {
+		return nil
+	}
+	runs := []model.WorkflowRun{}
+	for _, item := range raw {
+		entry := jv.Obj(item)
+		if entry == nil {
+			continue
+		}
+		runs = append(runs, model.WorkflowRun{
+			Workflow:   jv.Str(entry, "name"),
+			Path:       jv.Str(entry, "path"),
+			Event:      jv.Str(entry, "event"),
+			HeadRepo:   jv.Str(jv.Obj(entry["head_repository"]), "full_name"),
+			Conclusion: jv.Str(entry, "conclusion"),
+			CreatedAt:  Timestamp(entry["created_at"]),
+			URL:        jv.Str(entry, "html_url"),
+		})
+	}
+	return &runs
 }

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jay-withers/repo-agent/internal/model"
@@ -19,6 +20,7 @@ var (
 	topPermissionRe = regexp.MustCompile(`^permissions:`)
 	prHeadRe        = regexp.MustCompile(`github\.event\.pull_request\.head\.`)
 	prTargetRe      = regexp.MustCompile(`\bpull_request_target\b`)
+	versionRe       = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
 )
 
 // retiredRunnerImages are images GitHub has retired or announced it will.
@@ -179,4 +181,69 @@ func PullRequestTargetCheckout(s model.RepoSnapshot) []model.Finding {
 			"secrets and token while working on code anyone can submit. Use "+
 			"`pull_request` for anything that builds or runs the change.",
 		workflowsURL(s), nil)
+}
+
+// Version is a parsed vX.Y.Z, ordered by slices.Compare.
+type Version [3]int
+
+func (v Version) String() string { return fmt.Sprintf("v%d.%d.%d", v[0], v[1], v[2]) }
+
+// ParseVersion reads vX.Y.Z or X.Y.Z, and nothing longer: a prerelease suffix fails.
+func ParseVersion(s string) (Version, bool) {
+	m := versionRe.FindStringSubmatch(s)
+	if m == nil {
+		return Version{}, false
+	}
+	var v Version
+	for i := range v {
+		v[i], _ = strconv.Atoi(m[i+1])
+	}
+	return v, true
+}
+
+// OutdatedSharedWorkflows: the oldest SHA pin to the shared reusable workflows
+// is a minor or more behind their latest release. Patch lag is Renovate's
+// ordinary week and stays silent.
+func OutdatedSharedWorkflows(s model.RepoSnapshot) []model.Finding {
+	shared := s.SharedWorkflows
+	if shared == nil || strings.EqualFold(s.FullName, shared.Repo) {
+		return nil
+	}
+	latest, ok := ParseVersion(shared.Latest)
+	if !ok {
+		return nil
+	}
+	var oldest *Version
+	where := map[string]bool{}
+	for _, w := range s.Workflows {
+		for _, line := range pyfmt.SplitLines(w.Text) {
+			m := usesRe.FindStringSubmatch(line)
+			if m == nil || !shaRe.MatchString(m[2]) || !strings.HasPrefix(strings.ToLower(m[1]), strings.ToLower(shared.Repo)+"/") {
+				continue
+			}
+			_, comment, _ := strings.Cut(line, "#")
+			pin, ok := ParseVersion(strings.TrimSpace(comment))
+			if !ok {
+				continue
+			}
+			if oldest == nil || slices.Compare(pin[:], oldest[:]) < 0 {
+				oldest, where = &pin, map[string]bool{}
+			}
+			if pin == *oldest {
+				where[w.Name] = true
+			}
+		}
+	}
+	if oldest == nil || oldest[0] > latest[0] || (oldest[0] == latest[0] && oldest[1] >= latest[1]) {
+		return nil
+	}
+	severity := "low"
+	if oldest[0] < latest[0] {
+		severity = "medium"
+	}
+	return finding(s, "workflows.outdated_shared_workflows", severity,
+		fmt.Sprintf("shared workflows pinned at %s, latest is %s", oldest, latest),
+		strings.Join(sortedKeys(where), ", ")+" call "+shared.Repo+" at "+oldest.String()+
+			". Renovate moves these pins weekly, so a pin a minor or more behind usually "+
+			"means its update PR is not merging.", workflowsURL(s), nil)
 }

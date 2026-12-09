@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jay-withers/repo-agent/internal/checks"
 	"github.com/jay-withers/repo-agent/internal/digest"
@@ -70,6 +71,7 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 		Ignored:         ignored,
 		Resolved:        resolved,
 		SuppressedCount: len(reconciled.Suppressed),
+		Shipped:         shippedThisWeek(repos, model.Now()),
 	}
 	if !sendEmail {
 		return result, nil
@@ -124,9 +126,11 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	}
 
 	var wanted []string
+	branches := map[string]string{}
 	for _, r := range repos {
 		if !r.Archived {
 			wanted = append(wanted, r.FullName)
+			branches[r.FullName] = r.DefaultBranch
 		}
 	}
 
@@ -140,6 +144,11 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		log.Warn(fmt.Sprintf("issues unavailable, continuing without them: %s", err))
 		issues = map[string][]any{}
 	}
+	runs, err := github.LatestRuns(client, branches)
+	if err != nil {
+		log.Warn(fmt.Sprintf("workflow runs unavailable, continuing without them: %s", err))
+		runs = map[string][]any{}
+	}
 	presetRepo := settings.Get().FreezeRepo
 	var freeze *model.Freeze
 	if presetRepo != "" && slices.ContainsFunc(wanted, func(n string) bool { return strings.EqualFold(n, presetRepo) }) {
@@ -148,6 +157,7 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	for i := range repos {
 		repos[i].CodeScanningAlerts = github.ParseAlerts(alerts[repos[i].FullName])
 		repos[i].OpenIssues = github.ParseIssues(issues[repos[i].FullName])
+		repos[i].RunsOnMain = github.ParseRuns(runs[repos[i].FullName])
 		if strings.EqualFold(repos[i].FullName, presetRepo) {
 			repos[i].RenovateFreeze = freeze
 		}
@@ -176,7 +186,32 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		}
 		repos[i] = merged
 	}
+	attachSharedWorkflows(repos, settings.Get().SharedWorkflowsRepo)
 	return repos, ignored, nil
+}
+
+// attachSharedWorkflows gives every snapshot the shared workflows' highest
+// stable release, read from that repository's own snapshot, so the check stays pure.
+func attachSharedWorkflows(repos []model.RepoSnapshot, sharedRepo string) {
+	i := slices.IndexFunc(repos, func(r model.RepoSnapshot) bool { return strings.EqualFold(r.FullName, sharedRepo) })
+	if i < 0 {
+		return
+	}
+	var latest *model.Release
+	var highest checks.Version
+	for j, rel := range repos[i].Releases {
+		v, ok := checks.ParseVersion(rel.Tag)
+		if ok && !rel.Draft && !rel.Prerelease && (latest == nil || slices.Compare(v[:], highest[:]) > 0) {
+			latest, highest = &repos[i].Releases[j], v
+		}
+	}
+	if latest == nil {
+		return
+	}
+	shared := &model.SharedWorkflows{Repo: repos[i].FullName, Latest: latest.Tag}
+	for j := range repos {
+		repos[j].SharedWorkflows = shared
+	}
 }
 
 // findings is a stable sort, as the Python's was.
@@ -195,5 +230,31 @@ func findings(repos []model.RepoSnapshot) []model.Finding {
 		}
 		return a.Check < b.Check
 	})
+	return out
+}
+
+// ShippedWindow is how far back "Shipped this week" looks from the run.
+const ShippedWindow = 7 * 24 * time.Hour
+
+// shippedThisWeek is every release published in the window before now, by repository.
+func shippedThisWeek(repos []model.RepoSnapshot, now time.Time) []model.Shipped {
+	var out []model.Shipped
+	for _, r := range repos {
+		inWindow := func(rel model.Release) bool {
+			return rel.PublishedAt != nil && !rel.PublishedAt.Before(now.Add(-ShippedWindow))
+		}
+		var recent []model.Release
+		for _, rel := range r.Releases {
+			if inWindow(rel) && !rel.Draft && !rel.Prerelease {
+				recent = append(recent, rel)
+			}
+		}
+		if len(recent) > 0 {
+			// A full page whose oldest is still this week may not be the whole week.
+			more := len(r.Releases) == github.ReleasePage && inWindow(r.Releases[len(r.Releases)-1])
+			out = append(out, model.Shipped{Repo: r.FullName, Releases: recent, More: more})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Repo < out[j].Repo })
 	return out
 }

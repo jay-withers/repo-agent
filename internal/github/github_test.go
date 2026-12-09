@@ -382,3 +382,42 @@ func TestRenovateFreezeReadsThePresetAndFailsQuietly(t *testing.T) {
 		t.Error("switched off is nil")
 	}
 }
+
+func TestLatestRunsAsksForTheDefaultBranchAndReadsTheRunsList(t *testing.T) {
+	setup(t)
+	routes := tokenRoutes(map[string]any{"actions": "read"}, "2099-01-01T00:00:00Z")
+	routes["GET /repos/o/a/actions/runs"] = func(r *http.Request) (int, any) {
+		q := r.URL.Query()
+		if q.Get("branch") != "trunk" || q.Get("per_page") != "100" || q.Has("state") {
+			t.Errorf("asked %s", r.URL.RawQuery)
+		}
+		return 200, map[string]any{"total_count": 1, "workflow_runs": []any{map[string]any{"name": "ci-go"}}}
+	}
+	routes["GET /repos/o/empty/actions/runs"] = ok(map[string]any{"total_count": 0, "workflow_runs": []any{}})
+	routes["GET /repos/o/odd/actions/runs"] = ok([]any{})
+	runs, err := LatestRuns(&http.Client{Transport: &fake{routes: routes}},
+		map[string]string{"o/a": "trunk", "o/empty": "main", "o/odd": "main", "o/missing": "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs["o/a"]) != 1 || runs["o/empty"] == nil || len(runs["o/empty"]) != 0 {
+		t.Errorf("got %v", runs)
+	}
+	if runs["o/odd"] != nil || runs["o/missing"] != nil {
+		t.Errorf("unreadable is nil: %v", runs)
+	}
+}
+
+func TestLatestRunsReadsNothingWithoutTheActionsPermission(t *testing.T) {
+	setup(t)
+	f := &fake{routes: tokenRoutes(map[string]any{"metadata": "read"}, "2099-01-01T00:00:00Z")}
+	runs, err := LatestRuns(&http.Client{Transport: f}, map[string]string{"o/a": "main"})
+	if err != nil || len(runs) != 0 {
+		t.Errorf("got %v %v", runs, err)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "actions/runs") {
+			t.Errorf("asked anyway: %s", c)
+		}
+	}
+}
