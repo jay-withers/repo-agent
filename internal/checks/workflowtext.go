@@ -7,9 +7,7 @@ import (
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
 )
 
-// Workflow files in this estate use two-space indentation, so a job id sits
-// at two spaces and its keys at four. Regexes rather than a YAML parser, for
-// the same reason the catalogue is not parsed as HCL.
+// Workflows here use two-space indentation, so regexes suffice, as for the catalogue's HCL.
 var (
 	jobIDRe     = regexp.MustCompile(`^  ([A-Za-z0-9_.-]+):\s*$`)
 	jobNameRe   = regexp.MustCompile(`^    name:\s*(.+?)\s*$`)
@@ -23,16 +21,13 @@ var (
 	listSplitRe = regexp.MustCompile(`[\s,\[\]]+`)
 )
 
-// Job is one job, as much of it as the checks depend on.
 type Job struct {
 	ID   string
 	Name *string
-	// The reusable workflow it calls, if any: its contexts are then
-	// `<id> / <job>`, the second half defined in another repository.
+	// Its contexts are then `<id> / <job>`, the second half defined in another repository.
 	Uses   *string
 	Needs  []string
 	Matrix bool
-	// Whether the job sets its own `permissions:`.
 	Scoped bool
 }
 

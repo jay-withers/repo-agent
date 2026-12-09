@@ -1,25 +1,10 @@
 name: ci-container-build
 
 # Builds the image on a pull request, without pushing.
-#
-# The runners are amd64, which is what Container Apps runs, so this build is
-# native. A local `make build` on Apple Silicon has to emulate amd64 through
-# QEMU — CI proving the image builds on the target architecture is the point,
-# not a side effect.
-#
-# The mechanics live in jay-withers/workflows' docker.yml, which cd-publish
-# also calls. That shared call is what keeps this honest: as two hand-written
-# workflows they could drift on context, platform or cache scope, and a green
-# pull request would then prove less about the release than it looks like it
-# does. Here the only difference is `push`.
 on:
   pull_request:
     branches: [main]
-  # Daily on main as well, so a fix published upstream for something in the
-  # image (a CVE the Trivy gate fails on) is heard about the day it lands,
-  # through a build-failed issue, rather than as every Renovate PR failing
-  # container-build for a reason unrelated to it. Run it by hand to re-check
-  # once fixed; the next green build closes the issue.
+  # Daily too, so an upstream fix the Trivy gate wants is heard about the day it lands.
   schedule:
     - cron: "35 5 * * *"
   workflow_dispatch:
@@ -28,11 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # The path filter lives here rather than on the trigger, so the workflow runs
-  # on every pull request and the container-build gate below always reports.
-  # A trigger-level filter would mean a docs-only pull request never produced
-  # the check, and a required check that never reports leaves the pull request
-  # pending for ever.
+  # The path filter lives here, not on the trigger, so the required gate always reports.
   changes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -56,13 +37,10 @@ jobs:
               - 'mise.toml'
               - '.github/workflows/ci-container-build.yml'
 
-  # push is left at its default of false: a pull request must never publish an
-  # image, and a fork's GITHUB_TOKEN could not push anyway. The cache is shared
-  # with cd-publish by image name, so a merge usually reuses the PR's layers.
+  # The cache is shared with cd-publish by image name, so a merge usually reuses the PR's layers.
   build:
     needs: changes
-    # Outside a pull request `changes` is skipped, and a skipped need would
-    # skip this too without !cancelled().
+    # A skipped need would skip this too without !cancelled().
     if: >-
       !cancelled()
       && (github.event_name != 'pull_request' || needs.changes.outputs.image == 'true')
@@ -76,11 +54,7 @@ jobs:
         [{"name": "repoagent", "context": "."}]
       failure-issue: ${{ github.event_name != 'pull_request' }}
 
-  # The required status check ("container-build"). Skipped counts as success,
-  # so a pull request that touches nothing in the image passes; a failed or
-  # cancelled build fails it. Without this, Renovate's platform auto-merge did
-  # not wait for the build, and a Python 3.15 base image that could not build
-  # merged in three repos.
+  # Required check. Skipped counts as success; a failed build fails it, so Renovate can't auto-merge a broken base image.
   container-build:
     needs: [changes, build]
     if: always()
@@ -95,7 +69,6 @@ jobs:
         run: |
           echo "changes=$CHANGES_RESULT build=$BUILD_RESULT"
           # A failed path filter skips the build, which must not read as a pass.
-          # Only a pull request runs the filter; elsewhere it is skipped.
           if [ "$EVENT" = "pull_request" ] && [ "$CHANGES_RESULT" != "success" ]; then
             echo "::error::The path filter did not run, so the build was never decided."
             exit 1

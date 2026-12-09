@@ -1,13 +1,6 @@
-// Package state is what the scan remembers between runs: one JSON document
-// in a blob, read whole at the start of a run and written whole at the end.
-//
-// It answers what is new, and what has been decided to live with
-// (suppressions). **Absent state is not an error**: every reason for
-// failing to read it degrades to "everything looks new".
-//
-// The document's shape is the Python original's, byte for byte (written by
-// pyfmt.JSON as json.dumps(indent=2)), so the cutover reads last week's
-// document and keeps every suppression and every first_seen date.
+// Package state is one JSON document in a blob, read whole at the start of a
+// run and written whole at the end. Absent state is not an error: every reason
+// for failing to read it degrades to "everything looks new".
 package state
 
 import (
@@ -34,15 +27,12 @@ import (
 
 var log = logging.Named("repoagent.state")
 
-// BlobName is the document's name inside the container.
 const BlobName = "state.json"
 
-// SchemaVersion is bumped when the shape changes incompatibly. A document
-// from the future is refused rather than overwritten.
+// SchemaVersion is bumped on an incompatible change. A document from the future is refused.
 const SchemaVersion = 1
 
-// KnownFinding is a finding a previous run saw. repo, check and title are
-// kept so a resolved finding can still be named.
+// KnownFinding keeps repo, check and title so a resolved finding can still be named.
 type KnownFinding struct {
 	FirstSeen string
 	Repo      string
@@ -58,8 +48,7 @@ type Suppression struct {
 	Added string
 }
 
-// Active reports whether the suppression still applies on `today`. An
-// unparseable expiry expires: a typo must not suppress a finding for ever.
+// Active treats an unparseable expiry as expired: a typo must not suppress for ever.
 func (s Suppression) Active(today time.Time) bool {
 	if s.Until == nil {
 		return true
@@ -72,8 +61,7 @@ func (s Suppression) Active(today time.Time) bool {
 	return !until.Before(truncateDay(today))
 }
 
-// ParseDate is date.fromisoformat for the two forms it accepts that anyone
-// would type: YYYY-MM-DD and YYYYMMDD.
+// ParseDate accepts YYYY-MM-DD and YYYYMMDD.
 func ParseDate(s string) (time.Time, bool) {
 	for _, layout := range []string{"2006-01-02", "20060102"} {
 		if t, err := time.Parse(layout, s); err == nil {
@@ -95,7 +83,6 @@ type State struct {
 	LastRun    *string
 }
 
-// Empty is a state with nothing in it.
 func Empty() State {
 	return State{Findings: map[string]KnownFinding{}, Suppressed: map[string]Suppression{}}
 }
@@ -138,8 +125,7 @@ func (s State) ToJSON() string {
 	}, 2)
 }
 
-// FromJSON parses a state document, tolerating anything but invalid JSON
-// and a version from the future.
+// FromJSON tolerates anything but invalid JSON and a version from the future.
 func FromJSON(raw []byte) (State, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &payload); err != nil {
@@ -181,9 +167,7 @@ func FromJSON(raw []byte) (State, error) {
 		if err := json.Unmarshal(v, &rule); err != nil || rule == nil {
 			continue
 		}
-		// Kept even without a string reason. The Python failed the whole
-		// document on a missing one, and the next scan then overwrote it,
-		// losing every suppression: a hand edit must cost one field, not that.
+		// Kept without a reason: a hand edit must cost one field, not every suppression.
 		reason, _ := rule["reason"].(string)
 		var until *string
 		if u, ok := rule["until"].(string); ok {
@@ -219,9 +203,7 @@ func (r Reconciled) New() []model.Finding {
 	return out
 }
 
-// Reconcile is pure: annotate findings against prior, and produce the
-// state to store. Suppressed findings are still found, so not resolved;
-// expired and orphaned suppressions are dropped.
+// Reconcile is pure. Suppressed findings are still found, so not resolved.
 func Reconcile(prior State, findings []model.Finding, now time.Time) Reconciled {
 	stamp := now.UTC().Format("2006-01-02")
 	var reported, held []model.Finding
@@ -269,8 +251,7 @@ type Store interface {
 	Write(ctx context.Context, data []byte) error
 }
 
-// DefaultStore is the configured store, or nil when STATE_CONTAINER_URL is
-// empty (history off). A variable so tests can swap it.
+// DefaultStore is nil when history is off. A variable so tests can swap it.
 var DefaultStore = func() (Store, error) {
 	url := settings.Get().StateContainerURL
 	if url == "" {
@@ -313,8 +294,7 @@ type nopCloser struct{ *bytes.Reader }
 
 func (nopCloser) Close() error { return nil }
 
-// Load reads the state, or returns an empty one. Never fails: every reason
-// for not reading it means the same thing to the caller.
+// Load never fails: every reason for not reading it means the same to the caller.
 func Load() State {
 	store, err := DefaultStore()
 	if err != nil {
@@ -352,8 +332,7 @@ func Load() State {
 // ErrNoStore is Save's answer when history is switched off.
 var ErrNoStore = errors.New("no STATE_CONTAINER_URL configured")
 
-// Save writes the state, reporting whether it landed. The scan ignores the
-// answer (next week's deltas are commentary); the operator commands report it.
+// Save reports whether the state landed; the scan ignores it, the operator commands don't.
 func Save(s State) bool {
 	store, err := DefaultStore()
 	if err != nil || store == nil {

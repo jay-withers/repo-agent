@@ -10,9 +10,7 @@ import (
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
 )
 
-// Renovate thresholds. BacklogMinAgeDays and BlockedPRDays are coupled to
-// the Sunday 18:00 UTC scan: move the cron and they move with it (see
-// docs/checks.md, "The scan runs on Sunday").
+// BacklogMinAgeDays and BlockedPRDays are coupled to the Sunday 18:00 UTC scan.
 const (
 	StalePRDays          = 21
 	BlockedPRDays        = 5
@@ -23,7 +21,6 @@ const (
 
 const renovatePRsURL = "/pulls?q=is%3Apr+is%3Aopen+author%3Aapp%2Frenovate"
 
-// MissingConfig: no Renovate config at any path Renovate reads.
 func MissingConfig(s model.RepoSnapshot) []model.Finding {
 	if s.RenovateConfig != nil {
 		return nil
@@ -37,8 +34,7 @@ func isOnboarding(pr model.PullRequest) bool {
 	return strings.Contains(strings.ToLower(pr.Title), "configure renovate")
 }
 
-// OnboardingUnmerged: Renovate's onboarding PR is still open, so it opens
-// no update PRs at all.
+// OnboardingUnmerged: while the onboarding PR is open, Renovate opens no update PRs.
 func OnboardingUnmerged(s model.RepoSnapshot) []model.Finding {
 	for _, pr := range s.RenovatePRs() {
 		if isOnboarding(pr) {
@@ -63,7 +59,6 @@ func whyBlocked(pr model.PullRequest) string {
 	return "checks failing"
 }
 
-// StalledPRs: Renovate PRs nobody merges, as one finding.
 func StalledPRs(s model.RepoSnapshot) []model.Finding {
 	var prs []model.PullRequest
 	for _, pr := range s.RenovatePRs() {
@@ -100,8 +95,7 @@ func StalledPRs(s model.RepoSnapshot) []model.Finding {
 		s.URL+renovatePRsURL, oldest)
 }
 
-// BlockedPRs: Renovate PRs BLOCKED or DIRTY since the Monday batch, named
-// one by one, because the fix is in each PR.
+// BlockedPRs names each PR, because the fix is in each one.
 func BlockedPRs(s model.RepoSnapshot) []model.Finding {
 	type aged struct {
 		age int
@@ -129,8 +123,7 @@ func BlockedPRs(s model.RepoSnapshot) []model.Finding {
 		s.URL+renovatePRsURL, model.Ptr(found[0].age))
 }
 
-// NeverOpenedAPR: configured, past its first weekly windows, and Renovate
-// has never opened a single PR. Silent when the history cannot answer.
+// NeverOpenedAPR is silent when the one-page history cannot answer.
 func NeverOpenedAPR(s model.RepoSnapshot) []model.Finding {
 	if s.RenovateConfig == nil || s.RenovatePREver == nil || *s.RenovatePREver {
 		return nil
@@ -150,8 +143,7 @@ func NeverOpenedAPR(s model.RepoSnapshot) []model.Finding {
 		s.URL, age)
 }
 
-// DefaultConfigOnly: a Renovate config that is the generated default and
-// nothing else. Extending a shared preset counts as a decision.
+// DefaultConfigOnly: extending a shared preset counts as a decision.
 func DefaultConfigOnly(s model.RepoSnapshot) []model.Finding {
 	if s.RenovateConfig == nil {
 		return nil
@@ -181,9 +173,7 @@ var knownKeys = []string{
 	"rangeStrategy",
 }
 
-// configShape is the config's top-level keys and its extends list, parsed
-// as JSON where it can be, falling back to a substring scan for JSON5,
-// which errs towards finding a key.
+// configShape falls back to a substring scan for JSON5, which errs towards finding a key.
 func configShape(config string) (map[string]bool, []string) {
 	var parsed any
 	if err := json.Unmarshal([]byte(config), &parsed); err != nil {

@@ -1,11 +1,6 @@
-// Package mailer sends the digest through Resend.
-//
-// A provider failure is an outcome, not an error: sending is the last thing
-// a run does, and a mail provider having a bad minute should not turn a
-// successful scan into a failed job. A secret that cannot be resolved is an
-// error, as the Python's raised: nothing was attempted, so the run must fail
-// and must not save its findings as seen. The recipient is never logged or
-// returned; it lives in Key Vault to stay out of anything shared.
+// Package mailer sends the digest through Resend. A provider failure is an
+// outcome, not an error: it should not fail a successful scan. The recipient is
+// never logged or returned.
 package mailer
 
 import (
@@ -22,7 +17,6 @@ import (
 
 var log = logging.Named("repoagent.mailer")
 
-// ResendEndpoint is Resend's send API.
 var ResendEndpoint = "https://api.resend.com/emails"
 
 // Result is the outcome of one send: sent, failed or skipped.
@@ -32,8 +26,7 @@ type Result struct {
 	Error      string
 }
 
-// Send sends the digest. "skipped" when no DIGEST-EMAIL-TO is configured,
-// the development default.
+// Send is "skipped" when no DIGEST-EMAIL-TO is configured.
 func Send(client *http.Client, subject, html, text string) (Result, error) {
 	recipient, err := settings.OptionalSecret("DIGEST-EMAIL-TO")
 	if err != nil {
@@ -49,8 +42,7 @@ func Send(client *http.Client, subject, html, text string) (Result, error) {
 			addresses = append(addresses, a)
 		}
 	}
-	// Resend rejects a non-ASCII address with a 422 naming the address, not
-	// the character. Which recipient and which character, never the address.
+	// Resend's 422 names the address, not the character; log neither address.
 	for n, address := range addresses {
 		for _, r := range address {
 			if r > 0x7f {

@@ -1,16 +1,8 @@
-// Package llm is triage: asking DeepSeek to order and explain what the
-// checks already found.
+// Package llm asks DeepSeek to order and explain what the checks already found.
 //
-// **The model never establishes a fact.** Three defences hold that line:
-// the reply is validated strictly (a malformed reply is an error, not prose
-// in an email); returned finding ids are intersected with the ids sent; and
-// any finding the model omits is appended in its original order. The set
-// that goes in is the set that comes out.
-//
-// What leaves the tenancy: repository names, the findings, and clipped text
-// of each flagged repository's Renovate config, README and Dockerfile.
-// Workflow names, never their contents. DeepSeek is China-hosted and may
-// train on inputs, so the step is off unless DEEPSEEK-API-KEY is set.
+// The model never establishes a fact: the reply is validated strictly, and the
+// set of findings that goes in is the set that comes out. DeepSeek may train on
+// inputs, so the step is off unless DEEPSEEK-API-KEY is set.
 package llm
 
 import (
@@ -36,16 +28,13 @@ var log = logging.Named("repoagent.llm")
 // PromptFileBudget is each file's ceiling in the prompt, in characters.
 var PromptFileBudget = map[string]int{"renovate": 2000, "readme": 1200, "dockerfile": 1200}
 
-// MaxOutputTokens leaves headroom for deepseek-flash's reasoning, which
-// counts against it and bills as output.
+// MaxOutputTokens leaves headroom for deepseek-flash's reasoning, which counts against it.
 const MaxOutputTokens = 4000
 
 // Temperature is low, so priorities do not reshuffle weekly for no reason.
 const Temperature = 0.2
 
-// Prices are USD per million tokens for deepseek-flash, off-peak and peak.
-// A hand-kept copy of DeepSeek's price list (checked 2026-09-19), so the
-// cost is an estimate; the balance is the number to trust.
+// Prices are USD per million tokens (off-peak, peak), hand-kept: the cost is an estimate.
 var Prices = map[string][2]float64{
 	"cache_hit":  {0.003, 0.006},
 	"cache_miss": {0.15, 0.3},
@@ -122,10 +111,7 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errValidation, fmt.Sprintf(format, args...))
 }
 
-// ParseReply validates the reply as the Python's pydantic Triage model did:
-// every field optional, every present field the right type, summary at most
-// 2,000 characters, at most three themes, suggestion text at most 400 and
-// repo at most 200. Unknown fields are ignored.
+// ParseReply validates the reply's types and lengths. Unknown fields are ignored.
 func ParseReply(content string) (Reply, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &raw); err != nil || raw == nil {
@@ -202,10 +188,8 @@ func ParseReply(content string) (Reply, error) {
 	return r, nil
 }
 
-// Triage reorders findings and produces a summary, or passes them through
-// unchanged. A failed call costs the digest its commentary, never its
-// findings. The one error is a key that cannot be resolved (an absent key is
-// fine; a broken credential is not), which the Python raised too.
+// Triage reorders findings and summarises them, or passes them through unchanged:
+// a failed call costs the digest its commentary, never its findings.
 func Triage(client *http.Client, findings []model.Finding, repos []model.RepoSnapshot) (model.TriageOutcome, error) {
 	if len(findings) == 0 {
 		return model.TriageOutcome{Findings: findings}, nil
@@ -279,8 +263,7 @@ func ask(client *http.Client, key, prompt string) (Reply, model.TriageUsage, err
 		return Reply{}, model.TriageUsage{}, errors.New("reply has no choices")
 	}
 	choice := jv.Obj(choices[0])
-	// Before parsing: a truncated reply is invalid JSON whose error names a
-	// missing brace rather than the cap that caused it.
+	// Before parsing: a truncated reply's JSON error would name a brace, not the cap.
 	if jv.Str(choice, "finish_reason") == "length" {
 		return Reply{}, model.TriageUsage{}, fmt.Errorf(
 			"reply hit the %d-token cap and was truncated; raise MaxOutputTokens or ask for less", MaxOutputTokens)
@@ -304,8 +287,7 @@ func ask(client *http.Client, key, prompt string) (Reply, model.TriageUsage, err
 	return reply, usage, err
 }
 
-// Usage is the token counts and an estimated cost. Without DeepSeek's
-// cache fields everything counts as a miss, which over-estimates.
+// Usage counts everything as a cache miss without DeepSeek's cache fields, which over-estimates.
 func Usage(raw map[string]any, served string, now time.Time) model.TriageUsage {
 	prompt := jv.IntOr(raw, "prompt_tokens", 0)
 	hit := jv.IntOr(raw, "prompt_cache_hit_tokens", 0)
@@ -324,9 +306,7 @@ func Usage(raw map[string]any, served string, now time.Time) model.TriageUsage {
 	}
 }
 
-// IsPeak is whether DeepSeek's peak multiplier applies. Weekends are
-// off-peak; Chinese public holidays are too and are not modelled, which
-// over-estimates.
+// IsPeak ignores Chinese public holidays (off-peak too), which over-estimates.
 func IsPeak(t time.Time) bool {
 	t = t.UTC()
 	if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
@@ -340,8 +320,7 @@ func IsPeak(t time.Time) bool {
 	return false
 }
 
-// withBalance attaches the account's remaining USD balance, or leaves it
-// absent. Never fails.
+// withBalance never fails: the balance is left absent instead.
 func withBalance(client *http.Client, usage model.TriageUsage, key string) model.TriageUsage {
 	raw, err := fetch.GetJSON(client, settings.Get().DeepSeekAPIURL+"/user/balance",
 		map[string]string{"Authorization": "Bearer " + key}, nil)
@@ -370,8 +349,7 @@ func withBalance(client *http.Client, usage model.TriageUsage, key string) model
 	return usage
 }
 
-// pyNumber is Python's str() of a decoded JSON number: an integer as it
-// was written, a float as its shortest repr, with ".0" when whole.
+// pyNumber is Python's str() of a decoded JSON number.
 func pyNumber(n json.Number) string {
 	text := n.String()
 	if !strings.ContainsAny(text, ".eE") {
@@ -428,8 +406,7 @@ func apply(findings []model.Finding, reply Reply) []model.Finding {
 	return append(ordered, dropped...)
 }
 
-// UserPrompt is the findings and just enough context to judge them by,
-// as compact ensure_ascii JSON: the bytes the Python sent.
+// UserPrompt is compact ensure_ascii JSON: the bytes the Python sent.
 func UserPrompt(findings []model.Finding, repos []model.RepoSnapshot) string {
 	byName := map[string]model.RepoSnapshot{}
 	for _, r := range repos {

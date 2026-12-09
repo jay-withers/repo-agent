@@ -14,8 +14,7 @@ repos:
       - id: check-yaml
         args: ["--allow-multiple-documents"]
 
-      # Not the golden files: they are the Python's output byte for byte, and
-      # the Go port's parity test compares them exactly, trailing bytes and all.
+      # Not the golden files: the parity test compares them exactly, trailing bytes and all.
       - id: end-of-file-fixer
         exclude: ^testdata/golden/
 
@@ -63,8 +62,7 @@ repos:
   - repo: https://github.com/hadolint/hadolint
     rev: 2eece55955ced00200be9729e9728cb7dacca505 # frozen: v2.15.1
     hooks:
-      # The hadolint binary comes from mise.toml, so linting needs no Docker
-      # daemon (and works inside Claude Code's Bash sandbox).
+      # From mise.toml, so linting needs no Docker daemon.
       - id: hadolint
 
   - repo: local
@@ -77,12 +75,7 @@ repos:
         pass_filenames: false
         files: \.tf$
 
-      # Replace TFLint/Checkov's upstream hooks entirely rather than adding a
-      # fixed entry per environment: these discover terraform/environments/*.tfvars
-      # at runtime, so a new environment's tfvars is covered automatically —
-      # no pre-commit config change needed — and rules that depend on concrete
-      # variable values (naming, tags, region-specific checks) are evaluated
-      # against what each environment actually deploys, not unresolved variables.
+      # These find terraform/environments/*.tfvars at runtime, so a new environment is covered automatically.
       - id: tflint-per-env
         name: TFLint (per environment)
         description: Runs tflint against terraform/ once per terraform/environments/*.tfvars file.

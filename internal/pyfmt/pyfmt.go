@@ -1,13 +1,6 @@
-// Package pyfmt reproduces the handful of Python formatting rules the digest,
-// the findings and the state document were written with.
-//
-// The Go port must produce the same bytes the Python one did: a finding's
-// detail quotes PR titles with repr(), the footer groups digits with {:,},
-// the state blob is json.dumps(indent=2), and the HTML goes through
-// html.escape. Each of those differs from Go's nearest standard equivalent in
-// some corner (quote choice, '\x27' vs '&#39;', ensure_ascii), and a corner
-// that differs is a digest that changes for no reason on the day of the
-// cutover. Tested against strings the Python produced.
+// Package pyfmt reproduces the Python formatting rules the digest, findings
+// and state document were written with, so the bytes didn't change in the port.
+// Each differs from Go's nearest standard equivalent in some corner.
 package pyfmt
 
 import (
@@ -61,7 +54,6 @@ func Repr(s string) string {
 	return b.String()
 }
 
-// Thousands is Python's f"{n:,}".
 func Thousands(n int) string {
 	digits := strconv.Itoa(n)
 	sign := ""
@@ -107,8 +99,7 @@ func SplitLines(s string) []string {
 	return lines
 }
 
-// Truncate keeps the first n characters (code points, as Python's slicing
-// does), not bytes, so a cut never splits a character.
+// Truncate counts code points, not bytes, so a cut never splits a character.
 func Truncate(s string, n int) (string, bool) {
 	if utf8.RuneCountInString(s) <= n {
 		return s, false
@@ -123,7 +114,6 @@ func Truncate(s string, n int) (string, bool) {
 	return s, false
 }
 
-// Len is Python's len() of a str.
 func Len(s string) int { return utf8.RuneCountInString(s) }
 
 // EscapeHTML is Python's html.escape(s, quote=True).
@@ -139,7 +129,6 @@ var htmlEscaper = strings.NewReplacer(
 	"'", "&#x27;",
 )
 
-// KV is one key of an ordered JSON object.
 type KV struct {
 	Key   string
 	Value any
@@ -148,12 +137,8 @@ type KV struct {
 // Object is a JSON object whose keys keep their order, as a Python dict does.
 type Object []KV
 
-// JSON is Python's json.dumps with ensure_ascii=True. indent > 0 is
-// json.dumps(indent=n), whose separators are "," and ": "; indent 0 is
-// separators=(",", ":"), the compact form the triage prompt is sent in.
-//
-// Values may be nil, bool, int, string, *string, *int, []string, []any,
-// Object or map[string]any (written with sorted keys).
+// JSON is Python's json.dumps with ensure_ascii=True; indent 0 is the compact
+// form. Maps are written with sorted keys.
 func JSON(value any, indent int) string {
 	var b strings.Builder
 	writeJSON(&b, value, indent, 0)
@@ -259,7 +244,6 @@ func writeObject(b *strings.Builder, obj Object, indent, depth int) {
 	b.WriteByte('}')
 }
 
-// writeString is json.dumps's ensure_ascii string encoding.
 func writeString(b *strings.Builder, s string) {
 	b.WriteByte('"')
 	for _, r := range s {

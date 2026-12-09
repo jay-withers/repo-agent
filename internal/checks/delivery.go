@@ -9,8 +9,7 @@ import (
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
 )
 
-// The labels jay-withers/workflows puts on the issues it opens. **A
-// contract**: rename one there and these checks go silent.
+// The labels jay-withers/workflows puts on its issues: rename one there and these checks go silent.
 const (
 	TerraformPendingLabel = "terraform-pending"
 	DeployPendingLabel    = "deploy-pending"

@@ -1,10 +1,6 @@
-// Package model holds the shapes the scan produces: what the checks may see
-// about a repository, and what they report.
-//
-// The Python original's tri-states (None meaning "could not tell") are
-// pointers here, and a nil pointer must stay silent in every check, exactly
-// as None did. A nil *[]T is "not read"; a non-nil pointer to an empty slice
-// is "read, and there were none".
+// Package model holds what the checks may see about a repository, and what
+// they report. A nil pointer means "could not tell" and must stay silent in
+// every check; a pointer to an empty slice is "read, and there were none".
 package model
 
 import (
@@ -14,8 +10,7 @@ import (
 	"time"
 )
 
-// Now is the clock every age is measured against. A variable so tests can
-// freeze it; nothing else assigns it.
+// Now is a variable so tests can freeze it.
 var Now = func() time.Time { return time.Now().UTC() }
 
 // PullRequest is one open pull request, as much of it as the checks need.
@@ -28,14 +23,11 @@ type PullRequest struct {
 	Draft     bool
 	// Last activity of any kind: what "abandoned" is measured by.
 	UpdatedAt *time.Time
-	// GraphQL's mergeStateStatus: BLOCKED, DIRTY, BEHIND, CLEAN... Empty
-	// where unknown.
+	// Empty where unknown.
 	MergeState string
 }
 
-// IsRenovate reports whether Renovate opened this, by author login. GitHub
-// reports an App's login with a `[bot]` suffix on REST and without it on
-// GraphQL, so both forms are accepted.
+// IsRenovate accepts the login with and without `[bot]`: REST and GraphQL differ.
 func (p PullRequest) IsRenovate() bool { return IsRenovateLogin(p.Author) }
 
 // IsRenovateLogin is IsRenovate's rule for a bare login.
@@ -51,8 +43,7 @@ type Branch struct {
 	HasOpenPR   bool
 }
 
-// Workflow is one GitHub Actions workflow file with its contents. The text
-// never reaches the triage prompt; only the name does.
+// Workflow text never reaches the triage prompt; only the name does.
 type Workflow struct {
 	Name string
 	Text string
@@ -77,8 +68,7 @@ type Issue struct {
 	URL       string
 }
 
-// RepoSnapshot is everything the checks are allowed to see about one
-// repository. Checks are pure functions of it.
+// RepoSnapshot is everything the checks may see. Checks are pure functions of it.
 type RepoSnapshot struct {
 	Name          string
 	FullName      string
@@ -100,11 +90,9 @@ type RepoSnapshot struct {
 	Dockerfile         *string
 	Workflows          []Workflow
 	TerraformLock      *string
-	// Whether github-repos declares this repository. Nil when the catalogue
-	// could not be read, which must not read as "unmanaged".
+	// Nil when the catalogue could not be read, which must not read as "unmanaged".
 	InCatalogue *bool
-	// The contexts the catalogue requires. Nil when unread or undeclared; an
-	// empty slice is a claim (declared, requiring nothing).
+	// Nil when unread or undeclared; an empty slice means declared, requiring nothing.
 	RequiredChecks       *[]string
 	CodeScanningEnforced *bool
 	OpenPRs              []PullRequest
@@ -154,16 +142,14 @@ type Finding struct {
 	IsNew     bool
 }
 
-// ID is the finding's identity across runs: the first twelve hex characters
-// of sha256("repo:check"). Load-bearing: change it and every finding in the
-// estate reads as new, and every suppression stops matching.
+// ID is the first twelve hex characters of sha256("repo:check"). Change it and
+// every finding reads as new and every suppression stops matching.
 func (f Finding) ID() string {
 	sum := sha256.Sum256([]byte(f.Repo + ":" + f.Check))
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// TriageUsage is what one triage call consumed. CostUSD is an estimate from
-// a hand-kept price table; BalanceUSD is DeepSeek's own figure, verbatim.
+// TriageUsage is one triage call's use. CostUSD is estimated; BalanceUSD is DeepSeek's.
 type TriageUsage struct {
 	Model            string
 	CacheHitTokens   int
@@ -177,8 +163,7 @@ type TriageUsage struct {
 // PromptTokens is hit plus miss.
 func (u TriageUsage) PromptTokens() int { return u.CacheHitTokens + u.CacheMissTokens }
 
-// Suggestion is the model's opinion. Not a finding: never counted, never in
-// the subject line, never written to state.
+// Suggestion is the model's opinion: never counted, never written to state.
 type Suggestion struct {
 	Text string
 	// Empty for a suggestion about the estate as a whole.
@@ -224,9 +209,7 @@ type ScanResult struct {
 // Ptr returns a pointer to v, for the optional fields.
 func Ptr[T any](v T) *T { return &v }
 
-// AgeDays is whole days between t and Now, floored at zero, or nil without
-// a timestamp. Python's timedelta.days floors, so a moment a few hours in
-// the future is -1 there and 0 here after the floor at zero, the same answer.
+// AgeDays is whole days between t and Now, floored at zero, or nil without a timestamp.
 func AgeDays(t *time.Time) *int {
 	if t == nil {
 		return nil

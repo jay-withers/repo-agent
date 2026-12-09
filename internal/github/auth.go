@@ -1,9 +1,7 @@
-// Package github reads GitHub as the installed App: authentication, the
-// REST and GraphQL calls, and parsing their JSON into model types.
+// Package github reads GitHub as the installed App.
 //
-// **No search API, ever.** Its secondary rate limit answers 403, which fetch
-// retries, and four search calls per repository across eleven repositories
-// tripped it within seconds during the Python design.
+// No search API: its secondary rate limit answers 403, which fetch retries,
+// and it tripped within seconds.
 package github
 
 import (
@@ -35,7 +33,7 @@ const (
 var (
 	authMu sync.Mutex
 	cache  *installationToken
-	// now is the clock the token cache checks expiry against.
+	// A variable so tests can move the clock past expiry.
 	now = time.Now
 )
 
@@ -52,7 +50,6 @@ func ResetCache() {
 	cache = nil
 }
 
-// AppJWT signs the short-lived JWT that proves "I am this App".
 func AppJWT(at time.Time) (string, error) {
 	appID, err := settings.Secret("GITHUB-APP-ID")
 	if err != nil {
@@ -83,8 +80,7 @@ func appHeaders(token string) map[string]string {
 	}
 }
 
-// InstallationID finds the App's single installation. Looked up rather than
-// configured: one fewer secret to rotate.
+// InstallationID is looked up rather than configured: one fewer secret to rotate.
 func InstallationID(client *http.Client, appJWT string) (int, error) {
 	raw, err := fetch.GetJSON(client, settings.Get().GitHubAPIURL+"/app/installations", appHeaders(appJWT), nil)
 	if err != nil {
@@ -110,8 +106,7 @@ func InstallationID(client *http.Client, appJWT string) (int, error) {
 	return id, nil
 }
 
-// Token is an installation access token, minted on demand and cached until
-// two minutes before it expires.
+// Token is cached until two minutes before it expires.
 func Token(client *http.Client) (string, error) {
 	authMu.Lock()
 	defer authMu.Unlock()
@@ -148,8 +143,7 @@ func Token(client *http.Client) (string, error) {
 	return token, nil
 }
 
-// parseExpiry reads GitHub's expires_at, falling back to the documented
-// hour: a token whose expiry cannot be read is still a usable token.
+// parseExpiry falls back to the documented hour: an unreadable expiry is still a usable token.
 func parseExpiry(raw any, from time.Time) time.Time {
 	if s, ok := raw.(string); ok {
 		if t, err := time.Parse(time.RFC3339, strings.Replace(s, "Z", "+00:00", 1)); err == nil {
@@ -160,9 +154,8 @@ func parseExpiry(raw any, from time.Time) time.Time {
 	return from.Add(time.Hour)
 }
 
-// Permitted reports whether the installation token carries `name` at any
-// level. Read from the token's grant rather than probed: a forbidden API
-// answers 403, which fetch would retry as a rate limit.
+// Permitted reads the token's grant rather than probing: a forbidden API answers 403,
+// which fetch would retry as a rate limit.
 func Permitted(client *http.Client, name string) (bool, error) {
 	if _, err := Token(client); err != nil {
 		return false, err
@@ -176,7 +169,6 @@ func Permitted(client *http.Client, name string) (bool, error) {
 	return ok, nil
 }
 
-// AuthHeaders are the headers for an ordinary call as the installation.
 func AuthHeaders(client *http.Client) (map[string]string, error) {
 	token, err := Token(client)
 	if err != nil {

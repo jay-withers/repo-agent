@@ -57,8 +57,7 @@ func IntOr(m map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-// IntPtr is m[key] as an int, or nil: GraphQL's `totalCount`, which the
-// checks must not read as zero when it is missing.
+// IntPtr is nil when missing, so a missing `totalCount` never reads as zero.
 func IntPtr(m map[string]any, key string) *int {
 	i, ok := Int(m[key])
 	if !ok {

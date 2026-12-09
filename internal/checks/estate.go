@@ -11,13 +11,11 @@ import (
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
 )
 
-// SharedPresetMarker is the estate's shared Renovate preset repository.
 const SharedPresetMarker = "jay-withers/renovate"
 
 const catalogueURL = "https://github.com/jay-withers/github-repos"
 
-// Unmanaged: on GitHub, absent from the catalogue. Silent when the
-// catalogue could not be read.
+// Unmanaged is silent when the catalogue could not be read.
 func Unmanaged(s model.RepoSnapshot) []model.Finding {
 	if s.InCatalogue == nil || *s.InCatalogue {
 		return nil
@@ -28,7 +26,6 @@ func Unmanaged(s model.RepoSnapshot) []model.Finding {
 			"outside the estate's controls rather than configured differently.", catalogueURL, nil)
 }
 
-// NotSharedPreset: a Renovate config that does not extend the shared preset.
 func NotSharedPreset(s model.RepoSnapshot) []model.Finding {
 	if s.RenovateConfig == nil || strings.Contains(*s.RenovateConfig, SharedPresetMarker) {
 		return nil
@@ -40,9 +37,7 @@ func NotSharedPreset(s model.RepoSnapshot) []model.Finding {
 		fmt.Sprintf("%s/blob/%s/%s", s.URL, s.DefaultBranch, path), nil)
 }
 
-// producibleContexts is what one workflow can report: direct contexts, and
-// the ids of jobs calling a reusable workflow (whose far half lives in
-// another repository).
+// producibleContexts includes ids of jobs calling a reusable workflow, whose far half lives elsewhere.
 func producibleContexts(text string) (direct, callers map[string]bool) {
 	direct, callers = map[string]bool{}, map[string]bool{}
 	for _, j := range Jobs(text) {
@@ -57,8 +52,7 @@ func producibleContexts(text string) (direct, callers map[string]bool) {
 
 var pathFilterRe = regexp.MustCompile(`^    paths(-ignore)?:`)
 
-// gatesEveryPullRequest: triggered by pull_request with no path filter.
-// A required check that does not always run never reports.
+// gatesEveryPullRequest: a required check that does not always run never reports.
 func gatesEveryPullRequest(text string) bool {
 	lines := pyfmt.SplitLines(text)
 	for i, line := range lines {
@@ -89,8 +83,7 @@ func gatesEveryPullRequest(text string) bool {
 	return false
 }
 
-// UnreportableRequiredCheck: a required context no workflow can report,
-// which leaves every pull request pending for ever.
+// UnreportableRequiredCheck: a required context nothing reports leaves every PR pending.
 func UnreportableRequiredCheck(s model.RepoSnapshot) []model.Finding {
 	if s.RequiredChecks == nil || len(*s.RequiredChecks) == 0 || len(s.Workflows) == 0 {
 		return nil
@@ -145,9 +138,7 @@ func isRequired(j Job, required []string) bool {
 	return slices.Contains(required, j.Context())
 }
 
-// coveredByRequired is job ids a required job waits on, directly or
-// through another job: the always-reporting gates are required instead of
-// the path-filtered jobs behind them.
+// coveredByRequired: the always-reporting gates are required instead of the path-filtered jobs behind them.
 func coveredByRequired(found []Job, required []string) map[string]bool {
 	byID := map[string]Job{}
 	for _, j := range found {
@@ -173,8 +164,7 @@ func coveredByRequired(found []Job, required []string) map[string]bool {
 	return covered
 }
 
-// UnenforcedCheck: a workflow gating every pull request that nothing
-// requires, so a red run does not block a merge.
+// UnenforcedCheck: a workflow gating every PR that nothing requires, so a red run does not block a merge.
 func UnenforcedCheck(s model.RepoSnapshot) []model.Finding {
 	if s.RequiredChecks == nil || len(s.Workflows) == 0 {
 		return nil
@@ -241,8 +231,7 @@ var (
 	h1Re       = regexp.MustCompile(`"h1:`)
 )
 
-// platformsPerProvider counts h1: hashes per provider block. A lock file
-// never names a platform, so they are counted, not read.
+// platformsPerProvider counts h1: hashes: a lock file never names a platform.
 func platformsPerProvider(lock string) (map[string]int, []string) {
 	counts := map[string]int{}
 	var order []string
@@ -261,8 +250,7 @@ func platformsPerProvider(lock string) (map[string]int, []string) {
 	return counts, order
 }
 
-// IncompleteTerraformLock: a lock locked for fewer platforms than run
-// Terraform, which fails pre-commit on every pull request.
+// IncompleteTerraformLock fails pre-commit on every pull request.
 func IncompleteTerraformLock(s model.RepoSnapshot) []model.Finding {
 	if deref(s.TerraformLock) == "" {
 		return nil

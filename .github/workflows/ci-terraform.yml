@@ -1,20 +1,6 @@
 name: ci-terraform
 
-# Terraform CI. `validate` comes from the shared terraform.yml; `plan` from the
-# shared terraform-deploy.yml, which comments the plan on the PR.
-#
-# terraform.yml deliberately runs no plan job, and that decision holds for the
-# repos it was written for: in azure-landingzone and terraform-root-aks the
-# root modules resolve each other with data sources, so a plan against a
-# not-yet-applied dependency fails at plan time and reports a CI failure for
-# something that is not a defect. This configuration has that same shape — it
-# resolves the shared Container Apps environment with a `data` source — but
-# the platform's dev is applied, so dev plans cleanly. terraform-deploy.yml is
-# the opt-in, the same workflow cd-terraform applies with.
-#
-# Only `dev` is planned: it is the only environment the platform has, and the
-# only one with an Azure identity. Add an environment here when the platform
-# gains one and github-repos federates it.
+# Only `dev` is planned: it is the only environment with an Azure identity.
 on:
   pull_request:
     branches: [main]
@@ -23,34 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  # Credential-free init and validate. pull-requests: read is what the shared
-  # workflow's own path filter needs; it runs inside that workflow, so the
-  # permission has to be granted from here.
+  # The shared workflow's path filter needs pull-requests: read, granted from here.
   terraform:
     permissions:
       contents: read
       pull-requests: read
     uses: jay-withers/workflows/.github/workflows/terraform.yml@749fac843a799004310d73bd08b6d663046ad08e # v1.42.5
 
-  # Plans dev against Azure using GitHub OIDC, through the shared
-  # terraform-deploy.yml, which also posts the plan as a PR comment (edited in
-  # place on every push). cd-terraform calls the same workflow with
-  # apply: true, so the PR runs the same init and plan the merge will.
-  #
-  # The shared job runs in the `dev` GitHub environment. That is where
-  # github-repos sets AZURE_CLIENT_ID, AZURE_TENANT_ID and
-  # AZURE_SUBSCRIPTION_ID, and it makes the OIDC subject
-  # `<repo prefix>:environment:dev`, which the identity's federated credential
-  # trusts. Those variables are invisible to this calling job, so nothing here
-  # can gate on them; the shared workflow fails early, naming the variable, if
-  # one is missing.
-  #
-  # The `changed` output reuses the shared workflow's path filter rather than
-  # declaring a second dorny/paths-filter here that would drift from it. The
-  # cost is ordering: `needs` waits for the whole called workflow, so this
-  # starts after validate rather than beside it. Deliberately not always(): if
-  # validate failed, init would fail here for the same reason and the plan
-  # would buy no information the required check has not already reported.
+  # Not always(): if validate failed, init would fail here too and the plan would add nothing.
   plan:
     needs: terraform
     if: needs.terraform.outputs.changed == 'true'
@@ -62,14 +28,8 @@ jobs:
     with:
       environment: dev
 
-  # Required status check for the plan job. The shared workflow's own gate
-  # ("terraform / Terraform") covers only what runs inside it, so plan needs an
-  # always-reporting job of its own or a failed plan could not block a merge.
-  #
-  # Skipped counts as success: a pull request touching no Terraform must pass
-  # rather than hang. Mark
-  # this check ("terraform-plan") required in the ruleset alongside
-  # "terraform / Terraform".
+  # Required check: the shared workflow's gate covers only what runs inside it.
+  # Skipped counts as success, so a PR touching no Terraform passes.
   terraform-plan:
     needs: plan
     if: always()

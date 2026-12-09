@@ -9,10 +9,7 @@
 crash.log
 crash.*.log
 
-# *.tfvars files are committed intentionally (dev/stg/prd environment inputs —
-# see terraform/environments/*.tfvars). Do not put secrets in them; use Azure
-# Key Vault, GitHub Actions secrets, or ARM_* environment variables instead.
-# gitleaks (pre-commit and CI) scans every commit as a backstop.
+# *.tfvars are committed on purpose: never put secrets in them.
 
 # CLI configuration and override files
 .terraformrc
@@ -22,9 +19,6 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 
-# Provider lock file is committed: terraform/ is a deployable root configuration,
-# so CI and every contributor should resolve the same provider versions.
-
 # Saved plan output
 *.tfplan
 
@@ -32,7 +26,6 @@ override.tf.json
 .DS_Store
 **/.DS_Store
 
-# Go coverage profiles, if someone measures locally by hand (CI does it).
 coverage.out
 *.coverprofile
 
@@ -40,12 +33,10 @@ coverage.out
 node_modules/
 dist/
 
-# Local environment files. Every secret is read from an env var, then .env
-# (see internal/settings), so these hold real values.
+# Local environment files hold real values.
 .env
 .env.*
-# ...but a committed template holds none, and `.env.*` would otherwise swallow
-# it silently.
+# ...but the committed template holds none.
 !.env.example
 
 # Vite build output and its cache

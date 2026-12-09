@@ -1,9 +1,7 @@
 terraform {
   required_version = ">= 1.9"
 
-  # Partial: per-environment values live in backends/<env>.hcl.
-  #   terraform init -backend-config=backends/dev.hcl
-  # Anything not touching state must init with -backend=false, or this prompts.
+  # Partial: anything not touching state must init with -backend=false, or this prompts.
   backend "azurerm" {}
 
   required_providers {
@@ -11,9 +9,7 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
-    # Nothing here uses it any more: it stays until the apply that destroys
-    # the old Azure/naming module's random_string resources (state only),
-    # which needs the provider, and the lock file keeps its hashes.
+    # Unused: it stays until the apply that drops the old naming module's random_string from state.
     random = {
       source  = "hashicorp/random"
       version = "~> 3.0"
@@ -28,8 +24,6 @@ provider "azurerm" {
     }
 
     key_vault {
-      # Let destroy actually remove the vault rather than leaving a soft-deleted
-      # one holding the name.
       purge_soft_delete_on_destroy = true
     }
   }
