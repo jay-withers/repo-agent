@@ -215,6 +215,7 @@ func TestParseRunsReadsTheFieldsTheCheckNeedsAndKeepsNilAsNil(t *testing.T) {
 	var page []any
 	if err := json.Unmarshal([]byte(`[
 		{"id": 1, "name": "ci-go", "head_branch": "main", "status": "completed", "conclusion": "failure",
+		 "path": ".github/workflows/ci-go.yml", "event": "push", "head_repository": {"full_name": "o/a"},
 		 "created_at": "2026-12-01T10:00:00Z", "html_url": "https://github.com/o/a/actions/runs/1"},
 		{"id": 2, "name": "cd-tag", "status": "in_progress", "conclusion": null,
 		 "created_at": "2026-11-30T10:00:00Z", "html_url": "https://github.com/o/a/actions/runs/2"},
@@ -227,7 +228,9 @@ func TestParseRunsReadsTheFieldsTheCheckNeedsAndKeepsNilAsNil(t *testing.T) {
 		t.Fatalf("got %+v", runs)
 	}
 	first, second := (*runs)[0], (*runs)[1]
-	if first.Workflow != "ci-go" || first.Conclusion != "failure" || first.CreatedAt == nil ||
+	if first.Workflow != "ci-go" || first.Path != ".github/workflows/ci-go.yml" || first.Event != "push" || first.HeadRepo != "o/a" ||
+		second.Path != "" || second.HeadRepo != "" ||
+		first.Conclusion != "failure" || first.CreatedAt == nil ||
 		first.URL != "https://github.com/o/a/actions/runs/1" || second.Conclusion != "" {
 		t.Errorf("got %+v", *runs)
 	}

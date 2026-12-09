@@ -388,7 +388,7 @@ func TestLatestRunsAsksForTheDefaultBranchAndReadsTheRunsList(t *testing.T) {
 	routes := tokenRoutes(map[string]any{"actions": "read"}, "2099-01-01T00:00:00Z")
 	routes["GET /repos/o/a/actions/runs"] = func(r *http.Request) (int, any) {
 		q := r.URL.Query()
-		if q.Get("branch") != "trunk" || q.Get("per_page") != "50" || q.Has("state") {
+		if q.Get("branch") != "trunk" || q.Get("per_page") != "100" || q.Has("state") {
 			t.Errorf("asked %s", r.URL.RawQuery)
 		}
 		return 200, map[string]any{"total_count": 1, "workflow_runs": []any{map[string]any{"name": "ci-go"}}}

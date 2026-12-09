@@ -300,6 +300,9 @@ func ParseRuns(raw []any) *[]model.WorkflowRun {
 		}
 		runs = append(runs, model.WorkflowRun{
 			Workflow:   jv.Str(entry, "name"),
+			Path:       jv.Str(entry, "path"),
+			Event:      jv.Str(entry, "event"),
+			HeadRepo:   jv.Str(jv.Obj(entry["head_repository"]), "full_name"),
 			Conclusion: jv.Str(entry, "conclusion"),
 			CreatedAt:  Timestamp(entry["created_at"]),
 			URL:        jv.Str(entry, "html_url"),

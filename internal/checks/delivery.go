@@ -3,6 +3,8 @@ package checks
 import (
 	"fmt"
 	"maps"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -105,58 +107,103 @@ func DeployPending(s model.RepoSnapshot) []model.Finding {
 		labelURL(s, DeployPendingLabel), oldestIssue(issues))
 }
 
+// redConclusions are the run conclusions that mean the workflow is broken. The
+// others (cancelled, skipped, neutral, action_required, stale, unfinished) say nothing.
+var redConclusions = map[string]bool{"failure": true, "timed_out": true, "startup_failure": true}
+
+// issueOpeners are the jay-withers/workflows reusable workflows that open each
+// label's issue: a caller of one is already reported while that issue is open.
+var issueOpeners = map[string]*regexp.Regexp{
+	DeployFailedLabel: regexp.MustCompile(`/\.github/workflows/(terraform-deploy|container-apps-deploy|container-apps-deploy-stages)\.ya?ml@`),
+	BuildFailedLabel:  regexp.MustCompile(`/\.github/workflows/docker\.ya?ml@`),
+}
+
+func opensIssue(text, label string) bool {
+	if !issueOpeners[label].MatchString(text) {
+		return false
+	}
+	// docker.yml opens build-failed only when its caller asks it to.
+	return label != BuildFailedLabel || strings.Contains(text, "failure-issue:")
+}
+
 // FailingOnMain: workflows whose latest finished run on the default branch
-// failed. A failure that opened a deploy-failed or build-failed issue is
-// already reported above.
+// failed, less those an open deploy-failed or build-failed issue already reports.
 func FailingOnMain(s model.RepoSnapshot) []model.Finding {
-	if s.RunsOnMain == nil || len(labelled(s, DeployFailedLabel)) > 0 || len(labelled(s, BuildFailedLabel)) > 0 {
+	if s.RunsOnMain == nil {
 		return nil
+	}
+	files := map[string]string{}
+	for _, w := range s.Workflows {
+		files[w.Name] = w.Text
+	}
+	var openLabels []string
+	for _, label := range []string{DeployFailedLabel, BuildFailedLabel} {
+		if len(labelled(s, label)) > 0 {
+			openLabels = append(openLabels, label)
+		}
 	}
 	// Runs are newest first: a workflow's first finished run is its latest result,
 	// and its failures up to the next success are how long it has been red.
 	type red struct {
+		name   string
 		since  *time.Time
 		latest model.WorkflowRun
 	}
 	settled := map[string]bool{}
 	failing := map[string]*red{}
 	for _, run := range *s.RunsOnMain {
-		if settled[run.Workflow] || (run.Conclusion != "success" && run.Conclusion != "failure") {
+		if !strings.EqualFold(run.HeadRepo, s.FullName) || run.Event == "pull_request" || run.Event == "pull_request_target" {
+			continue
+		}
+		path, _, _ := strings.Cut(run.Path, "@")
+		name := run.Workflow
+		if file, isFile := strings.CutPrefix(path, ".github/workflows/"); isFile {
+			text, exists := files[file]
+			if !exists || slices.ContainsFunc(openLabels, func(l string) bool { return opensIssue(text, l) }) {
+				continue
+			}
+			name = file
+		}
+		if name == "" {
+			name = path
+		}
+		finished := run.Conclusion == "success" || redConclusions[run.Conclusion]
+		if settled[path] || !finished {
 			continue
 		}
 		if run.Conclusion == "success" {
-			settled[run.Workflow] = true
+			settled[path] = true
 			continue
 		}
-		if r := failing[run.Workflow]; r != nil {
+		if r := failing[path]; r != nil {
 			r.since = run.CreatedAt
 		} else {
-			failing[run.Workflow] = &red{since: run.CreatedAt, latest: run}
+			failing[path] = &red{name: name, since: run.CreatedAt, latest: run}
 		}
 	}
 	if len(failing) == 0 {
 		return nil
 	}
-	names := slices.Sorted(maps.Keys(failing))
-	parts := make([]string, len(names))
+	reds := slices.SortedFunc(maps.Values(failing), func(a, b *red) int { return strings.Compare(a.name, b.name) })
+	parts := make([]string, len(reds))
 	var oldest *int
-	for i, name := range names {
-		parts[i] = name
-		if age := model.AgeDays(failing[name].since); age != nil {
+	for i, r := range reds {
+		parts[i] = r.name
+		if age := model.AgeDays(r.since); age != nil {
 			parts[i] += fmt.Sprintf(" (%dd)", *age)
 			if oldest == nil || *age > *oldest {
 				oldest = age
 			}
 		}
 	}
-	title := fmt.Sprintf("%d workflow(s) failing on %s", len(names), s.DefaultBranch)
-	url := s.URL + "/actions?query=branch%3A" + s.DefaultBranch
-	if len(names) == 1 {
-		title = fmt.Sprintf("%s failing on %s", names[0], s.DefaultBranch)
-		url = failing[names[0]].latest.URL
+	title := fmt.Sprintf("%d workflow(s) failing on %s", len(reds), s.DefaultBranch)
+	link := s.URL + "/actions?query=" + url.QueryEscape("branch:"+s.DefaultBranch)
+	if len(reds) == 1 {
+		title = fmt.Sprintf("%s failing on %s", reds[0].name, s.DefaultBranch)
+		link = reds[0].latest.URL
 	}
 	return finding(s, "delivery.failing_on_main", "medium", title,
 		strings.Join(parts, ", ")+". The latest finished run on "+s.DefaultBranch+
 			" failed, red for the days shown. No issue tracks these, so this digest is "+
-			"the reminder: fix the cause on "+s.DefaultBranch+" and re-run.", url, oldest)
+			"the reminder: fix the cause on "+s.DefaultBranch+" and re-run.", link, oldest)
 }

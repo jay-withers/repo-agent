@@ -93,11 +93,17 @@ type Release struct {
 	Tag         string
 	PublishedAt *time.Time
 	URL         string
+	Draft       bool
+	Prerelease  bool
 }
 
 // WorkflowRun is one Actions run on the default branch.
 type WorkflowRun struct {
-	Workflow   string
+	Workflow string
+	// The workflow file, `.github/workflows/<file>`, or `dynamic/...` for GitHub's own.
+	Path       string
+	Event      string
+	HeadRepo   string
 	Conclusion string
 	CreatedAt  *time.Time
 	URL        string
@@ -242,6 +248,8 @@ type Resolved struct {
 type Shipped struct {
 	Repo     string
 	Releases []Release
+	// The page was all inside the week, so there may be more.
+	More bool
 }
 
 // Ignored is a repository skipped by topic, and the topic that matched.

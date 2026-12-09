@@ -75,7 +75,7 @@ stays as it is.
 | `delivery.build_failed` | high | Open `build-failed` issues: a scheduled build of main failed (doesn't build, or Trivy's gate), so every PR's `container-build` fails until it's fixed (needs the Issues permission) |
 | `renovate.blocked_prs` | high | Renovate PRs BLOCKED (a required check failing) or DIRTY (conflicts) for 5+ days, named: auto-merge will never take them |
 | `delivery.terraform_pending` | medium | Open `terraform-pending` issues: Terraform changes on main waiting for a manual `cd-terraform` run (needs the Issues permission) |
-| `delivery.failing_on_main` | medium | A workflow's latest finished run on the default branch failed, named with how many days it has been red; cancelled, skipped and running runs are passed over, and it stays silent where a `deploy-failed` or `build-failed` issue already reports the repo (needs the Actions permission) |
+| `delivery.failing_on_main` | medium | A workflow's latest finished run on the default branch failed or timed out, named with how many days it has been red; cancelled, skipped and running runs are passed over, and workflows an open `deploy-failed` or `build-failed` issue already reports are left out (needs the Actions permission) |
 | `delivery.deploy_pending` | medium | Open `deploy-pending` issues: a release held from deploying (merged by a person, or carrying a major update) until `cd-publish` is run with its tag (needs the Issues permission) |
 | `renovate.stalled_prs` | medium/high | Updates not being merged, or a backlog nearing `prConcurrentLimit` |
 | `renovate.never_opened_a_pr` | high | Onboarded but never activated: no update has ever landed |

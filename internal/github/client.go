@@ -275,13 +275,10 @@ func OpenIssues(client *http.Client, fullNames []string) (map[string][]any, erro
 		"issues unavailable for %s: %s", openPage("issues"), asList)
 }
 
-// RunsPage is the newest runs read per repository: enough to find each workflow's latest.
-const RunsPage = 50
-
 // LatestRuns is one page of each repository's newest runs on its default branch.
 func LatestRuns(client *http.Client, defaultBranches map[string]string) (map[string][]any, error) {
 	page := func(fullName string) (string, fetch.Params) {
-		return "actions/runs", fetch.Params{{"branch", defaultBranches[fullName]}, {"per_page", strconv.Itoa(RunsPage)}}
+		return "actions/runs", fetch.Params{{"branch", defaultBranches[fullName]}, {"per_page", strconv.Itoa(PageSize)}}
 	}
 	runs := func(raw any) ([]any, bool) {
 		list, ok := jv.Obj(raw)["workflow_runs"].([]any)

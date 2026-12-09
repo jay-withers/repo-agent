@@ -165,7 +165,8 @@ func TestRunsOnTheDefaultBranchReachTheChecks(t *testing.T) {
 	setupScenario(t, fx)
 	fx.Permissions["actions"] = "read"
 	fx.Runs = map[string]json.RawMessage{"jay-withers/delta": json.RawMessage(`{"total_count": 1, "workflow_runs": [
-		{"name": "ci", "conclusion": "failure", "created_at": "2026-11-27T18:00:00Z",
+		{"name": "ci", "path": ".github/workflows/ci.yml", "event": "push", "head_repository": {"full_name": "jay-withers/delta"},
+		 "conclusion": "failure", "created_at": "2026-11-27T18:00:00Z",
 		 "html_url": "https://github.com/jay-withers/delta/actions/runs/9"}]}`)}
 	got := &captured{}
 	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, false)

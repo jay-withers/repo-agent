@@ -233,19 +233,29 @@ closes it). Creating any of them emails the owner once, and the digest is the we
 `delivery.failing_on_main` (medium) covers the failures the label issues do
 not: a CI or tag workflow that went red on the default branch and opened
 nothing. The scan reads one page of runs per repository over REST
-(`GET /repos/{r}/actions/runs?branch=<default>&per_page=50`), gated on the
+(`GET /repos/{r}/actions/runs?branch=<default>&per_page=100`), gated on the
 App's **Actions** permission like the reads above, and `RunsOnMain` is a
 tri-state: nil stays silent.
 
-- **Each workflow's latest *finished* run decides.** Runs come newest first;
-  cancelled, skipped and in-progress runs are passed over, so a cancelled
-  re-run does not hide a failure, and only `failure` counts as red
-  (`timed_out` and `startup_failure` are not read as failures).
+- **Each workflow's latest *finished* run decides**, keyed by its file path,
+  not its display name. `failure`, `timed_out` and `startup_failure` are red;
+  cancelled, skipped, neutral, action_required and unfinished runs are passed
+  over, so a cancelled re-run does not hide a failure.
+- Only the repository's own push, schedule and dispatch runs count: a fork's
+  pull request from a branch named `main`, and any `pull_request` or
+  `pull_request_target` run, are ignored. A workflow whose file is no longer in
+  `.github/workflows` is ignored too; GitHub's own `dynamic/` workflows (CodeQL
+  default setup) are kept.
+- **The page is the newest 100 runs.** A workflow whose last run fell off it
+  is unknown and reads as green.
 - The age is how long it has been red: back to the oldest failure after the
-  workflow's last success on the page, so a fifty-run page caps it.
-- **Silent while a `deploy-failed` or `build-failed` issue is open** on the
-  repository: those checks already report it, and one failure should be one
-  finding.
+  workflow's last success on the page, so the page caps it.
+- **An open `deploy-failed` or `build-failed` issue hides only the workflows
+  that open it**: callers of `terraform-deploy.yml`,
+  `container-apps-deploy.yml` or `container-apps-deploy-stages.yml` for
+  `deploy-failed`, callers of `docker.yml` that set `failure-issue` for
+  `build-failed`. Those checks already report them; every other workflow is
+  still reported.
 
 ## Renovate PRs that cannot merge
 
