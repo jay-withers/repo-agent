@@ -121,3 +121,72 @@ func TestRenovatePREver(t *testing.T) {
 		t.Error("no history is unknown")
 	}
 }
+
+func TestParseIssuesKeepsTheBodyOnlyForRenovatesDashboard(t *testing.T) {
+	issues := *ParseIssues([]any{
+		map[string]any{"number": 1, "title": "Dependency Dashboard", "body": "## Errored", "user": map[string]any{"login": "renovate[bot]"}},
+		map[string]any{"number": 2, "title": "Dependency Dashboard", "body": "copied", "user": map[string]any{"login": "jay"}},
+		map[string]any{"number": 3, "title": "Action Required: Fix Renovate Configuration", "body": "secret-ish", "user": map[string]any{"login": "renovate[bot]"}},
+		map[string]any{"number": 4, "title": "bug", "body": "text", "user": nil},
+	})
+	if issues[0].Body != "## Errored" || issues[0].Author != "renovate[bot]" {
+		t.Errorf("the dashboard keeps its body: %+v", issues[0])
+	}
+	for _, i := range issues[1:] {
+		if i.Body != "" {
+			t.Errorf("#%d kept its body", i.Number)
+		}
+	}
+	if issues[1].Author != "jay" || issues[3].Author != "" {
+		t.Errorf("authors: %+v", issues)
+	}
+}
+
+func TestMergeDetailReadsMergedPullRequests(t *testing.T) {
+	s := RepoSnapshot(map[string]any{"name": "a"})
+	if got := MergeDetail(s, map[string]any{"nameWithOwner": "o/a"}); got.MergedPRs != nil {
+		t.Error("absent is could-not-tell")
+	}
+	got := MergeDetail(s, map[string]any{"mergedPullRequests": map[string]any{"nodes": []any{
+		map[string]any{"author": map[string]any{"login": "renovate"}, "mergedAt": "2026-11-01T00:00:00Z"},
+		map[string]any{"author": nil, "mergedAt": nil},
+	}}})
+	if got.MergedPRs == nil || len(*got.MergedPRs) != 2 || !(*got.MergedPRs)[0].IsRenovate() ||
+		(*got.MergedPRs)[0].MergedAt == nil || (*got.MergedPRs)[1].MergedAt != nil {
+		t.Errorf("got %+v", got.MergedPRs)
+	}
+	empty := MergeDetail(s, map[string]any{"mergedPullRequests": map[string]any{"nodes": []any{}}})
+	if empty.MergedPRs == nil || len(*empty.MergedPRs) != 0 {
+		t.Error("an empty page is a claim")
+	}
+}
+
+func TestDetailQueryAsksForRecentMergedPullRequests(t *testing.T) {
+	query, _ := DetailQuery([]string{"o/a"})
+	if !strings.Contains(query, "mergedPullRequests: pullRequests(") || !strings.Contains(query, "mergedAt") {
+		t.Error(query)
+	}
+}
+
+func TestParseFreezeRulesKeepsOnlyDisabledFreezeRules(t *testing.T) {
+	text := `{
+  "packageRules": [
+    {"description": "Freeze for the breach: hashicorp", "matchPackageNames": ["hashicorp/**", "registry.terraform.io/hashicorp/**"], "enabled": false},
+    {"description": "Freeze for the breach: mise", "matchManagers": ["mise"], "matchDepNames": ["terraform"], "enabled": false},
+    {"description": "Freeze lock files", "matchManagers": ["terraform"], "matchUpdateTypes": ["lockFileMaintenance"], "enabled": false},
+    {"description": "SHA pins belong to the regex manager", "matchManagers": ["terraform"], "enabled": false},
+    {"description": "Freeze but still enabled", "matchPackageNames": ["x"], "automerge": false},
+    {"matchPackageNames": ["y"], "enabled": false},
+    {"description": "Freeze the providers", "matchDatasources": ["terraform-provider"], "enabled": false},
+    {"description": "Freeze everything", "enabled": false}
+  ]
+}`
+	got := ParseFreezeRules(text)
+	want := []string{"hashicorp/**, registry.terraform.io/hashicorp/**", "terraform (mise)", "lockFileMaintenance (terraform)", "terraform-provider", "every package"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q", got)
+	}
+	if ParseFreezeRules("not json") != nil || ParseFreezeRules(`{"packageRules": "x"}`) != nil {
+		t.Error("junk is nothing")
+	}
+}

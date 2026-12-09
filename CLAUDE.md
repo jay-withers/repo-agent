@@ -84,8 +84,8 @@ make url       # says there's none: it's a job with no ingress
 - **Checks are pure `func(model.RepoSnapshot) []model.Finding`** with no I/O
   (`internal/checks`), tested by building a snapshot.
 - **A tri-state's nil stays silent**: `InCatalogue`, `CodeScanningAlerts`,
-  `OpenIssues`, `Branches`, `RenovatePREver`, `RequiredChecks` (pointers). In
-  `RequiredChecks`, a pointer to an empty slice is a claim, not an unknown.
+  `OpenIssues`, `Branches`, `RenovatePREver`, `MergedPRs`, `RequiredChecks`
+  (pointers). In `RequiredChecks`, a pointer to an empty slice is a claim, not an unknown.
 - Repos with a topic in `ignore_topics` (`no-scan,tutorial`) are skipped but
   named in the digest.
 - The `deploy-failed` / `build-failed` / `terraform-pending` / `deploy-pending` **label names

@@ -25,6 +25,8 @@ type PullRequest struct {
 	UpdatedAt *time.Time
 	// Empty where unknown.
 	MergeState string
+	// Set only on the merged pull requests in RepoSnapshot.MergedPRs.
+	MergedAt *time.Time
 }
 
 // IsRenovate accepts the login with and without `[bot]`: REST and GraphQL differ.
@@ -59,13 +61,26 @@ type CodeScanningAlert struct {
 	Tool      string
 }
 
-// Issue is one open issue, as much of it as checks/delivery needs.
+// DashboardTitle is the title Renovate gives its Dependency Dashboard issue.
+const DashboardTitle = "Dependency Dashboard"
+
+// Issue is one open issue, as much of it as the checks need.
 type Issue struct {
 	Number    int
 	Title     string
 	Labels    []string
 	CreatedAt *time.Time
 	URL       string
+	Author    string
+	// Kept only for Renovate's Dependency Dashboard: nothing else needs an issue's text.
+	Body string
+}
+
+// Freeze is the shared Renovate preset's "Freeze" rules: one summary of what
+// each holds back, and the file they live in.
+type Freeze struct {
+	Path  string
+	Rules []string
 }
 
 // RepoSnapshot is everything the checks may see. Checks are pure functions of it.
@@ -104,6 +119,10 @@ type RepoSnapshot struct {
 	LastReleaseAt        *time.Time
 	CodeScanningAlerts   *[]CodeScanningAlert
 	OpenIssues           *[]Issue
+	// The most recently merged pull requests, one page.
+	MergedPRs *[]PullRequest
+	// Set only on the shared preset's own repository, and only when it was read.
+	RenovateFreeze *Freeze
 }
 
 // RenovatePRs are the open pull requests Renovate opened.

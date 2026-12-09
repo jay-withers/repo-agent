@@ -116,6 +116,13 @@ const repoFragment = `
       totalCount
       nodes { author { login } }
     }
+    # For ` + "`renovate.gone_quiet`" + `. GraphQL cannot order by mergedAt; a merged
+    # PR's updatedAt is its merge or later, so this page holds the newest merges.
+    mergedPullRequests: pullRequests(
+      states: MERGED, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}
+    ) {
+      nodes { author { login } mergedAt }
+    }
     # One page of branches for ` + "`hygiene.stale_branches`" + `. Fifty rather than a
     # hundred because GraphQL scores the *potential* node count — 50 refs, each
     # with an open-PR count, across a ten-repository batch is comfortably
@@ -262,36 +269,46 @@ type CatalogueEntry struct {
 // read", which must never render as "every repository is unmanaged".
 func Catalogue(client *http.Client) map[string]CatalogueEntry {
 	cfg := settings.Get()
-	if cfg.CatalogueRepo == "" {
+	text := fileAtHead(client, "Catalogue", "catalogue", cfg.CatalogueRepo, cfg.CataloguePath)
+	if text == nil {
 		return nil
 	}
-	owner, name, _ := strings.Cut(cfg.CatalogueRepo, "/")
-	query := `
-    query Catalogue($owner: String!, $name: String!, $path: String!) {
+	entries := ParseCatalogueEntries(*text)
+	clientLog.Info(fmt.Sprintf("catalogue declares %d repositories", len(entries)))
+	return entries
+}
+
+// fileAtHead reads one file on another repository's default branch, or logs why
+// not and returns nil: a missing input costs its checks, never the scan.
+func fileAtHead(client *http.Client, queryName, what, repo, path string) *string {
+	if repo == "" {
+		return nil
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	query := fmt.Sprintf(`
+    query %s($owner: String!, $name: String!, $path: String!) {
       repository(owner: $owner, name: $name) {
         object(expression: $path) { ... on Blob { text } }
       }
     }
-    `
+    `, queryName)
 	headers, err := AuthHeaders(client)
 	if err != nil {
-		clientLog.Warn(fmt.Sprintf("could not read the catalogue at %s: %s", cfg.CatalogueRepo, err))
+		clientLog.Warn(fmt.Sprintf("could not read the %s at %s: %s", what, repo, err))
 		return nil
 	}
-	raw, err := fetch.GraphQL(client, cfg.GitHubGraphQLURL, query,
-		map[string]any{"owner": owner, "name": name, "path": "HEAD:" + cfg.CataloguePath}, headers)
+	raw, err := fetch.GraphQL(client, settings.Get().GitHubGraphQLURL, query,
+		map[string]any{"owner": owner, "name": name, "path": "HEAD:" + path}, headers)
 	if err != nil {
-		clientLog.Warn(fmt.Sprintf("could not read the catalogue at %s: %s", cfg.CatalogueRepo, err))
+		clientLog.Warn(fmt.Sprintf("could not read the %s at %s: %s", what, repo, err))
 		return nil
 	}
 	text, ok := jv.Obj(jv.Obj(jv.Obj(raw)["repository"])["object"])["text"].(string)
 	if !ok {
-		clientLog.Warn(fmt.Sprintf("no catalogue file at %s:%s", cfg.CatalogueRepo, cfg.CataloguePath))
+		clientLog.Warn(fmt.Sprintf("no %s file at %s:%s", what, repo, path))
 		return nil
 	}
-	entries := ParseCatalogueEntries(text)
-	clientLog.Info(fmt.Sprintf("catalogue declares %d repositories", len(entries)))
-	return entries
+	return &text
 }
 
 var (

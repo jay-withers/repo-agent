@@ -129,13 +129,18 @@ func ParseIssues(raw []any) *[]model.Issue {
 				labels = append(labels, name)
 			}
 		}
-		issues = append(issues, model.Issue{
+		issue := model.Issue{
 			Number:    jv.IntOr(entry, "number", 0),
 			Title:     jv.Str(entry, "title"),
 			Labels:    labels,
 			CreatedAt: Timestamp(entry["created_at"]),
 			URL:       jv.Str(entry, "html_url"),
-		})
+			Author:    jv.Str(jv.Obj(entry["user"]), "login"),
+		}
+		if issue.Title == model.DashboardTitle && model.IsRenovateLogin(issue.Author) {
+			issue.Body = jv.Str(entry, "body")
+		}
+		issues = append(issues, issue)
 	}
 	return &issues
 }
@@ -178,6 +183,7 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 	s.OpenPRTotal = jv.IntPtr(prPage, "totalCount")
 	s.Branches, s.BranchTotal = branches(detail["branches"])
 	s.RenovatePREver = renovatePREver(detail, s.OpenPRs)
+	s.MergedPRs = mergedPRs(detail["mergedPullRequests"])
 
 	release := map[string]any{}
 	if releases := jv.List(jv.Obj(detail["releases"])["nodes"]); len(releases) > 0 {
@@ -206,6 +212,21 @@ func branches(raw any) (*[]model.Branch, *int) {
 		})
 	}
 	return &out, jv.IntPtr(page, "totalCount")
+}
+
+func mergedPRs(raw any) *[]model.PullRequest {
+	page, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := []model.PullRequest{}
+	for _, n := range jv.List(page["nodes"]) {
+		node := jv.Obj(n)
+		pr := PullRequest(node)
+		pr.MergedAt = Timestamp(node["mergedAt"])
+		out = append(out, pr)
+	}
+	return &out
 }
 
 // renovatePREver is whether Renovate has ever opened a PR here, or nil

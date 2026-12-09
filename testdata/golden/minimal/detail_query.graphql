@@ -58,6 +58,13 @@ query RepoDetails($o0: String!, $n0: String!) {
       totalCount
       nodes { author { login } }
     }
+    # For `renovate.gone_quiet`. GraphQL cannot order by mergedAt; a merged
+    # PR's updatedAt is its merge or later, so this page holds the newest merges.
+    mergedPullRequests: pullRequests(
+      states: MERGED, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}
+    ) {
+      nodes { author { login } mergedAt }
+    }
     # One page of branches for `hygiene.stale_branches`. Fifty rather than a
     # hundred because GraphQL scores the *potential* node count — 50 refs, each
     # with an open-PR count, across a ten-repository batch is comfortably

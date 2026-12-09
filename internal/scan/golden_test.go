@@ -48,6 +48,7 @@ type fixture struct {
 	AlertsMissing []string                   `json:"alerts_missing"`
 	Issues        map[string]json.RawMessage `json:"issues"`
 	Catalogue     *string                    `json:"catalogue"`
+	Freeze        *string                    `json:"freeze"`
 	DetailError   string                     `json:"detail_error"`
 	PriorState    json.RawMessage            `json:"prior_state"`
 	EmailTo       *string                    `json:"email_to"`
@@ -99,6 +100,7 @@ type captured struct {
 	prompt       string
 	systemPrompt string
 	email        map[string]any
+	freezeReads  int
 }
 
 type transport struct {
@@ -154,10 +156,15 @@ func (tr transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return reply(200, []any{}), nil
 		case path == "/graphql":
 			query, _ := body["query"].(string)
-			if strings.Contains(query, "query Catalogue") {
+			if strings.Contains(query, "query Catalogue") || strings.Contains(query, "query RenovateFreeze") {
+				file := fx.Catalogue
+				if strings.Contains(query, "query RenovateFreeze") {
+					tr.got.freezeReads++
+					file = fx.Freeze
+				}
 				var obj any
-				if fx.Catalogue != nil {
-					obj = map[string]any{"text": *fx.Catalogue}
+				if file != nil {
+					obj = map[string]any{"text": *file}
 				}
 				return reply(200, map[string]any{"data": map[string]any{"repository": map[string]any{"object": obj}}}), nil
 			}
