@@ -33,6 +33,7 @@ const (
 var (
 	authMu sync.Mutex
 	cache  *installationToken
+	// A variable so tests can move the clock past expiry.
 	now = time.Now
 )
 
