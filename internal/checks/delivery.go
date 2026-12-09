@@ -156,7 +156,7 @@ func FailingOnMain(s model.RepoSnapshot) []model.Finding {
 		url = failing[names[0]].latest.URL
 	}
 	return finding(s, "delivery.failing_on_main", "medium", title,
-		strings.Join(parts, ", ")+". The latest finished run of each on "+s.DefaultBranch+
+		strings.Join(parts, ", ")+". The latest finished run on "+s.DefaultBranch+
 			" failed, red for the days shown. No issue tracks these, so this digest is "+
 			"the reminder: fix the cause on "+s.DefaultBranch+" and re-run.", url, oldest)
 }
