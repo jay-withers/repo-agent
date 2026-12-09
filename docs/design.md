@@ -226,7 +226,9 @@ $<balance> left`. Two different kinds of number, deliberately marked differently
   job that quietly stops triaging on a 402 is exactly the silent failure this
   agent exists to catch. Below `LowBalanceUSD` it logs a warning and the
   digest opens with a line giving the balance (`TriageUsage.LowBalance`); the
-  subject does not change.
+  subject does not change. The balance is also read when the call fails or
+  there is nothing to triage, since a 402 is when it matters most; the footer
+  then gives only the balance.
 
 Cache hits cost **fifty times less** than misses, so the two are tracked
 separately rather than as one `prompt_tokens`. Where a response omits the

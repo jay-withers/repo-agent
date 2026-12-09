@@ -59,8 +59,8 @@ The cost carries a `~` because it is computed from a price table maintained by
 hand and will go stale; the balance comes from DeepSeek's own endpoint and does
 not. The balance is the one worth watching — a job that quietly stops triaging
 on an empty account is exactly the kind of silent failure this agent exists to
-catch elsewhere. Below $1 the digest opens with a line saying so; the subject
-stays as it is.
+catch elsewhere. Below $1 the digest opens with a line saying so, read even when the call
+itself failed (an empty account answers 402); the subject stays as it is.
 
 ### What it checks
 

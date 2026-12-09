@@ -109,6 +109,21 @@ func TestALowBalanceIsFlagged(t *testing.T) {
 	}
 }
 
+func TestALowBalanceIsReadWhenTheCallFailsOrThereIsNothingToTriage(t *testing.T) {
+	low := map[string]any{"balance_infos": []any{map[string]any{"currency": "USD", "total_balance": "0.00"}}}
+	isolate(t, "sk")
+	out, _ := Triage(&http.Client{Transport: &deepseek{status: 402, balance: low}}, findings, repos)
+	if len(out.Findings) != 3 || out.Summary != "" || out.Usage == nil || !out.Usage.LowBalance ||
+		*out.Usage.BalanceUSD != "0.00" || out.Usage.Model != "" {
+		t.Errorf("a 402: %+v usage %+v", out, out.Usage)
+	}
+	isolate(t, "sk")
+	out, _ = Triage(&http.Client{Transport: &deepseek{balance: low}}, nil, repos)
+	if out.Usage == nil || !out.Usage.LowBalance {
+		t.Errorf("no findings: usage %+v", out.Usage)
+	}
+}
+
 func TestTriageFailureKeepsTheFindings(t *testing.T) {
 	cases := map[string]*deepseek{
 		"truncated":   {content: "{", finish: "length"},

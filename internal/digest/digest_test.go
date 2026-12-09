@@ -74,3 +74,9 @@ func TestNothingShippedLeavesTheSectionOut(t *testing.T) {
 		t.Error("an empty section was rendered")
 	}
 }
+
+func TestTheFooterOfARunWithNoTriageCallGivesOnlyTheBalance(t *testing.T) {
+	if got := TriageFooter(model.TriageUsage{BalanceUSD: model.Ptr("0.00"), LowBalance: true}); got != "DeepSeek $0.00 left" {
+		t.Errorf("got %q", got)
+	}
+}

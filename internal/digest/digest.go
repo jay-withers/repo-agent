@@ -161,6 +161,14 @@ func Text(r model.ScanResult) string {
 
 // TriageFooter's cost is an estimate (so `~`); the balance is DeepSeek's own.
 func TriageFooter(u model.TriageUsage) string {
+	// No call was made or it failed: only the balance was read.
+	if u.Model == "" {
+		balance := "unknown"
+		if u.BalanceUSD != nil {
+			balance = *u.BalanceUSD
+		}
+		return "DeepSeek $" + balance + " left"
+	}
 	parts := []string{
 		"triage " + u.Model,
 		fmt.Sprintf("%s in (%s cached) / %s out", pyfmt.Thousands(u.PromptTokens()),
