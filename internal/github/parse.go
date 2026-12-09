@@ -175,6 +175,11 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 		s.TerraformLock = blobText(detail["tflock_root"], false)
 	}
 
+	s.Makefile = blobText(detail["makefile"], false)
+	s.PreCommitConfig = blobText(detail["precommit"], false)
+	s.CommitlintConfig = blobText(detail["commitlint"], false)
+	s.TerraformFiles = treeFiles("terraform", detail["terraform"])
+
 	prPage := jv.Obj(detail["pullRequests"])
 	s.OpenPRs = nil
 	for _, n := range jv.List(prPage["nodes"]) {
@@ -286,6 +291,21 @@ func blobText(node any, capped bool) *string {
 		return model.Ptr(cut + "\n… [truncated]")
 	}
 	return &text
+}
+
+// treeFiles is every blob with text under dir, descending as far as the query did.
+func treeFiles(dir string, node any) []model.File {
+	var files []model.File
+	for _, e := range jv.List(jv.Obj(node)["entries"]) {
+		entry := jv.Obj(e)
+		path := dir + "/" + jv.Str(entry, "name")
+		if text := blobText(entry["object"], false); text != nil {
+			files = append(files, model.File{Path: path, Text: *text})
+		} else {
+			files = append(files, treeFiles(path, entry["object"])...)
+		}
+	}
+	return files
 }
 
 // ParseRuns builds runs from one /actions/runs page, keeping nil as nil.

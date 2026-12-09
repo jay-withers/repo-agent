@@ -158,6 +158,12 @@ func fileSelection() string {
 		`tflock: object(expression: "HEAD:terraform/.terraform.lock.hcl") { ... on Blob { text } }`,
 		`tflock_root: object(expression: "HEAD:.terraform.lock.hcl") { ... on Blob { text } }`,
 		`dockerfile: object(expression: "HEAD:Dockerfile") { ... on Blob { text } }`,
+		`makefile: object(expression: "HEAD:Makefile") { ... on Blob { text } }`,
+		`precommit: object(expression: "HEAD:.pre-commit-config.yaml") { ... on Blob { text } }`,
+		`commitlint: object(expression: "HEAD:commitlint.config.js") { ... on Blob { text } }`,
+		// Two levels: azure-landingzone keeps a root per component under terraform/.
+		// Tree entries aren't a connection, so they add nothing to the node count.
+		`terraform: object(expression: "HEAD:terraform") { ... on Tree { entries { name object { ... on Blob { text } ... on Tree { entries { name object { ... on Blob { text } } } } } } } }`,
 	)
 	return strings.Join(parts, "\n    ")
 }

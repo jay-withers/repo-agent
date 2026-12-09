@@ -274,3 +274,58 @@ func TestShippedThisWeekIsTheSevenDaysBeforeTheRunByRepository(t *testing.T) {
 		t.Error("nothing shipped is nothing listed")
 	}
 }
+
+const templateRepo = `{"name": "template-repo-base", "full_name": "jay-withers/template-repo-base", "default_branch": "main",
+	"archived": false, "created_at": "2025-10-25T18:00:00Z", "topics": [], "description": "t",
+	"html_url": "https://github.com/jay-withers/template-repo-base"}`
+
+func TestStandardDriftIsSilentWhereTheFilesCouldNotBeRead(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	fx.Repos = append(fx.Repos, json.RawMessage(templateRepo))
+	editDetail(t, &fx, "jay-withers/template-repo-base", func(d map[string]any) {
+		d["commitlint"] = map[string]any{"text": "module.exports = { extends: ['@commitlint/config-conventional'] };\n"}
+	})
+	editDetail(t, &fx, "jay-withers/delta", func(d map[string]any) {
+		d["makefile"], d["precommit"], d["commitlint"], d["terraform"] = nil, nil, nil, nil
+	})
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findingsOf(result, "standard.drift") {
+		if f.Repo == "jay-withers/delta" {
+			t.Errorf("got %+v", f)
+		}
+	}
+}
+
+func TestTheTemplatesCommitlintAndTheRepositorysFilesReachTheStandardCheck(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	fx.Repos = append(fx.Repos, json.RawMessage(templateRepo))
+	editDetail(t, &fx, "jay-withers/template-repo-base", func(d map[string]any) {
+		d["commitlint"] = map[string]any{"text": "module.exports = { extends: ['@commitlint/config-conventional'] };\n"}
+	})
+	editDetail(t, &fx, "jay-withers/delta", func(d map[string]any) {
+		d["commitlint"] = map[string]any{"text": "module.exports = { rules: {} };\n"}
+		d["terraform"] = map[string]any{"entries": []any{map[string]any{"name": "landingzones", "object": map[string]any{"entries": []any{
+			map[string]any{"name": "main.tf", "object": map[string]any{"text": "module \"n\" {\n  source = \"Azure/naming/azurerm\"\n}\n"}},
+		}}}}}
+	})
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []model.Finding
+	for _, f := range findingsOf(result, "standard.drift") {
+		if f.Repo == "jay-withers/delta" {
+			found = append(found, f)
+		}
+	}
+	if len(found) != 1 ||
+		!strings.Contains(found[0].Detail, "commitlint: commitlint.config.js isn't template-repo-base's") ||
+		!strings.Contains(found[0].Detail, "tf-module-pin: terraform/landingzones/main.tf:2: module source Azure/naming/azurerm") {
+		t.Errorf("got %+v", found)
+	}
+}

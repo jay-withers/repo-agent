@@ -209,6 +209,52 @@ not answer) stays silent. The page holds 50 refs, because GraphQL scores
 *potential* nodes across the ten-repository batch. `branch_total` lets the check
 say "at least" when the page does not hold every branch.
 
+## Drift from the repo standard
+
+**`standard.drift` is a port of part of factory's `scripts/standard-check.py`,
+and factory's script is the source of truth.** It checks every clone against
+factory's `docs/repo-standard.md`; repo-agent carries the rules it can answer
+from the files the detail query reads, so drift shows up in Monday's digest
+without anyone running `make standard-check`. **Change a ported rule, its
+wording, `SKIP` or `EXCEPTIONS` there, and change `internal/checks/standard.go`
+in the same week**: the two must agree, and the tests mirror factory's
+`scripts/tests/test_standard_check.py` case for case.
+
+- **One low finding per repository** naming each rule id and its reason in
+  factory's words, the first ten, then "and N more". The title lists the
+  distinct rule ids.
+- **Ported:** `makefile-targets`, `makefile-default`, `pre-commit-hooks`,
+  `pre-commit-pin`, `renovate-extends` (a root `renovate.json` that parses;
+  `renovate.config_error` covers one that doesn't), `commitlint`,
+  `workflow-timeout`, `workflow-concurrency` and `tf-module-pin`.
+- **`commitlint` compares with template-repo-base's own file**, read by the
+  same detail query when `TEMPLATE_REPO` (default
+  `jay-withers/template-repo-base`) is scanned and attached to every snapshot,
+  as the shared workflows' release is. No extra request; silent when the
+  template wasn't read.
+- **`tf-module-pin` reads `terraform/` two levels deep**: its files, and one
+  level of subfolders, because azure-landingzone keeps a root per component.
+  Factory walks the whole tree, so a module under a third level is factory's
+  alone. Root `*.tf` aren't read, as factory doesn't read them.
+- **Not ported**, because they need files the scan doesn't read or a git
+  command: `files:*`, `claude-decisions`, `renovate-json`,
+  `renovate-managers`, `workflow-name`, `workflow-permissions`,
+  `workflow-pin`, `workflow-version`, `action-pin`, `docker-pin`,
+  `tf-standards-script`, `tf-lock`, `tf-required-version`,
+  `tf-provider-version` and the `app-*` rules. Several overlap checks this
+  repo already has (`workflows.unpinned_actions`,
+  `workflows.unscoped_token`, `container.unpinned_base_image`).
+- **Skips and exceptions are factory's tables, copied.** `SKIP` leaves out
+  git-demo, terraform-root-aks and market-agent whole (the first two carry
+  an ignored topic anyway); `EXCEPTIONS` excuses renovate from
+  `renovate-extends`, and its other entries cover rules not ported.
+- **Every input is nil when unreadable**, and a nil file stays silent, as a
+  missing one does in factory: the rule that a file must exist is
+  `files:*`, not ported.
+- **Its job parser is its own**, not `workflowtext.go`'s: factory's reads a
+  file at whatever indent it uses, and agreeing with factory matters more
+  here than sharing a regex.
+
 ## Delivery: what the shared workflows are waiting on
 
 `checks.delivery` reads open issues that jay-withers/workflows opens:

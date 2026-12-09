@@ -91,8 +91,12 @@ make url       # says there's none: it's a job with no ingress
 - The `deploy-failed` / `build-failed` / `terraform-pending` / `deploy-pending` **label names
   are a contract** with jay-withers/workflows
   ([delivery](docs/checks.md#delivery-what-the-shared-workflows-are-waiting-on)).
-- Lock files and workflows are read whole (`blobText(..., false)`). Only
-  prompt-bound files are capped.
+- Lock files, workflows and `standard.drift`'s files are read whole
+  (`blobText(..., false)`). Only prompt-bound files are capped.
+- **`standard.drift` ports part of factory's `scripts/standard-check.py`**,
+  which stays the source of truth: change a ported rule, its wording or the
+  skip/exception tables in both
+  ([drift](docs/checks.md#drift-from-the-repo-standard)).
 - **The scan runs Sunday 18:00 UTC, and `BacklogMinAgeDays` and
   `BlockedPRDays` are coupled to it.** Move one and the other moves with it
   ([schedule](docs/checks.md#the-scan-runs-on-sunday-and-that-is-load-bearing)).

@@ -48,6 +48,7 @@ var All = []Check{
 	Stale,
 	AbandonedPRs,
 	StaleBranches,
+	StandardDrift,
 }
 
 // RunAll skips archived repositories: every finding would be true and unactionable.

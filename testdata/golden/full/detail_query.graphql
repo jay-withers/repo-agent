@@ -13,6 +13,10 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
     tflock: object(expression: "HEAD:terraform/.terraform.lock.hcl") { ... on Blob { text } }
     tflock_root: object(expression: "HEAD:.terraform.lock.hcl") { ... on Blob { text } }
     dockerfile: object(expression: "HEAD:Dockerfile") { ... on Blob { text } }
+    makefile: object(expression: "HEAD:Makefile") { ... on Blob { text } }
+    precommit: object(expression: "HEAD:.pre-commit-config.yaml") { ... on Blob { text } }
+    commitlint: object(expression: "HEAD:commitlint.config.js") { ... on Blob { text } }
+    terraform: object(expression: "HEAD:terraform") { ... on Tree { entries { name object { ... on Blob { text } ... on Tree { entries { name object { ... on Blob { text } } } } } } } }
     workflows: object(expression: "HEAD:.github/workflows") {
       ... on Tree {
         entries {
@@ -96,6 +100,10 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
     tflock: object(expression: "HEAD:terraform/.terraform.lock.hcl") { ... on Blob { text } }
     tflock_root: object(expression: "HEAD:.terraform.lock.hcl") { ... on Blob { text } }
     dockerfile: object(expression: "HEAD:Dockerfile") { ... on Blob { text } }
+    makefile: object(expression: "HEAD:Makefile") { ... on Blob { text } }
+    precommit: object(expression: "HEAD:.pre-commit-config.yaml") { ... on Blob { text } }
+    commitlint: object(expression: "HEAD:commitlint.config.js") { ... on Blob { text } }
+    terraform: object(expression: "HEAD:terraform") { ... on Tree { entries { name object { ... on Blob { text } ... on Tree { entries { name object { ... on Blob { text } } } } } } } }
     workflows: object(expression: "HEAD:.github/workflows") {
       ... on Tree {
         entries {
@@ -179,6 +187,10 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
     tflock: object(expression: "HEAD:terraform/.terraform.lock.hcl") { ... on Blob { text } }
     tflock_root: object(expression: "HEAD:.terraform.lock.hcl") { ... on Blob { text } }
     dockerfile: object(expression: "HEAD:Dockerfile") { ... on Blob { text } }
+    makefile: object(expression: "HEAD:Makefile") { ... on Blob { text } }
+    precommit: object(expression: "HEAD:.pre-commit-config.yaml") { ... on Blob { text } }
+    commitlint: object(expression: "HEAD:commitlint.config.js") { ... on Blob { text } }
+    terraform: object(expression: "HEAD:terraform") { ... on Tree { entries { name object { ... on Blob { text } ... on Tree { entries { name object { ... on Blob { text } } } } } } } }
     workflows: object(expression: "HEAD:.github/workflows") {
       ... on Tree {
         entries {
@@ -262,6 +274,10 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
     tflock: object(expression: "HEAD:terraform/.terraform.lock.hcl") { ... on Blob { text } }
     tflock_root: object(expression: "HEAD:.terraform.lock.hcl") { ... on Blob { text } }
     dockerfile: object(expression: "HEAD:Dockerfile") { ... on Blob { text } }
+    makefile: object(expression: "HEAD:Makefile") { ... on Blob { text } }
+    precommit: object(expression: "HEAD:.pre-commit-config.yaml") { ... on Blob { text } }
+    commitlint: object(expression: "HEAD:commitlint.config.js") { ... on Blob { text } }
+    terraform: object(expression: "HEAD:terraform") { ... on Tree { entries { name object { ... on Blob { text } ... on Tree { entries { name object { ... on Blob { text } } } } } } } }
     workflows: object(expression: "HEAD:.github/workflows") {
       ... on Tree {
         entries {
@@ -345,6 +361,10 @@ query RepoDetails($o0: String!, $n0: String!, $o1: String!, $n1: String!, $o2: S
     tflock: object(expression: "HEAD:terraform/.terraform.lock.hcl") { ... on Blob { text } }
     tflock_root: object(expression: "HEAD:.terraform.lock.hcl") { ... on Blob { text } }
     dockerfile: object(expression: "HEAD:Dockerfile") { ... on Blob { text } }
+    makefile: object(expression: "HEAD:Makefile") { ... on Blob { text } }
+    precommit: object(expression: "HEAD:.pre-commit-config.yaml") { ... on Blob { text } }
+    commitlint: object(expression: "HEAD:commitlint.config.js") { ... on Blob { text } }
+    terraform: object(expression: "HEAD:terraform") { ... on Tree { entries { name object { ... on Blob { text } ... on Tree { entries { name object { ... on Blob { text } } } } } } } }
     workflows: object(expression: "HEAD:.github/workflows") {
       ... on Tree {
         entries {

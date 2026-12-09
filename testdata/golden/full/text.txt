@@ -6,7 +6,7 @@ alpha's deploy failed: fix the release, then unblock the <DIRTY> lock-file PR.
 
 Themes: unpinned actions; stale branches & PRs
 
-34 finding(s), 33 new since last run:
+35 finding(s), 34 new since last run:
 
   [high] jay-withers/alpha: 1 failed deploy(s) not yet fixed (4d) [NEW]
       #21 'Deploy of v1.2.3 failed'. Each issue links the failed run. Fix the cause and re-run it; the next successful run closes the issue.
@@ -92,6 +92,9 @@ Themes: unpinned actions; stale branches & PRs
   [low] jay-withers/alpha: at least 13 stale branch(es) with no open pull request (150d) [NEW]
       alpha-branch (150d), zeta (120d), feature/old (120d), old-09 (100d), old-08 (99d), old-07 (98d), old-06 (97d), old-05 (96d), old-04 (95d), old-03 (94d) and 3 more. Delete them if merged, or open a pull request if the work is still wanted. Enabling `delete_branch_on_merge` in github-repos stops the merged ones recurring.
       https://github.com/jay-withers/alpha/branches/stale
+  [low] jay-withers/alpha: 3 repo-standard rule break(s): workflow-timeout [NEW]
+      workflow-timeout: ci.yml: job test runs steps with no timeout-minutes; workflow-timeout: ci.yml: job build runs steps with no timeout-minutes; workflow-timeout: pr.yaml: job label runs steps with no timeout-minutes. factory's `make standard-check` lists every one, and its docs/repo-standard.md says what each rule asks for.
+      https://github.com/jay-withers/alpha
   [low] jay-withers/alpha: 2 GitHub-owned action(s) pinned to a tag [NEW]
       actions/checkout@v4, github/codeql-action/init@v3. Lower risk than a third-party action, since the tag is moved by GitHub itself, but still a moving reference.
       https://github.com/jay-withers/alpha/tree/main/.github/workflows
