@@ -295,12 +295,19 @@ func blobText(node any, capped bool) *string {
 	return &text
 }
 
+// notOurs is factory's NOT_OURS: dependencies and tool caches, never the repo's own files.
+var notOurs = map[string]bool{".git": true, "node_modules": true, ".terraform": true, ".venv": true}
+
 // treeFiles is every blob with text under dir, descending as far as the query did.
 func treeFiles(dir string, node any) []model.File {
 	var files []model.File
 	for _, e := range jv.List(jv.Obj(node)["entries"]) {
 		entry := jv.Obj(e)
-		path := dir + "/" + jv.Str(entry, "name")
+		name := jv.Str(entry, "name")
+		if notOurs[name] {
+			continue
+		}
+		path := dir + "/" + name
 		if text := blobText(entry["object"], false); text != nil {
 			files = append(files, model.File{Path: path, Text: *text})
 		} else {

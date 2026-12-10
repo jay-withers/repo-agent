@@ -319,3 +319,19 @@ func TestMergeDetailReadsRenovateJSONWhole(t *testing.T) {
 		t.Error("renovate.json is read whole for standard.drift")
 	}
 }
+
+func TestMergeDetailSkipsTerraformFilesThatArentOurs(t *testing.T) {
+	tree := func(entries ...any) map[string]any { return map[string]any{"entries": entries} }
+	entry := func(name string, object any) map[string]any { return map[string]any{"name": name, "object": object} }
+	blob := map[string]any{"text": "x"}
+	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{"terraform": tree(
+		entry(".terraform", tree(entry("main.tf", blob))),
+		entry("node_modules", tree(entry("main.tf", blob))),
+		entry(".venv", tree(entry("main.tf", blob))),
+		entry(".git", tree(entry("main.tf", blob))),
+		entry("main.tf", blob),
+	)})
+	if want := []model.File{{Path: "terraform/main.tf", Text: "x"}}; !slices.Equal(s.TerraformFiles, want) {
+		t.Errorf("files %v", s.TerraformFiles)
+	}
+}
