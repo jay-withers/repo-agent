@@ -462,7 +462,7 @@ func checkUnread(t *testing.T, result model.ScanResult, saved []byte, unread []s
 func TestOneFailedBatchOrNullAliasCostsOnlyItsOwnRepositories(t *testing.T) {
 	for name, tc := range map[string]struct {
 		breakIt func(*fixture)
-		unread []string
+		unread  []string
 	}{
 		// Batches are alpha, beta, gamma and then delta, epsilon.
 		"failed batch": {func(fx *fixture) { fx.DetailFails = []string{"jay-withers/delta"} },
