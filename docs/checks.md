@@ -24,7 +24,7 @@ change to either repository.
 exemption nobody can see is one nobody revisits, and a topic added by mistake
 would otherwise silently drop a repository out of the digest for ever.
 
-## Security scanning: code scanning read, the rest not
+## Security alerts and secret age
 
 **`security.open_code_scanning_alerts` reads open code scanning alerts from
 every tool**: CodeQL, and Trivy's container image findings, which the shared
@@ -51,19 +51,32 @@ That is exactly the "configured but not working" gap this agent exists for.
   an unfixed vulnerability is the part to keep out of that prompt.
   `test_the_detail_never_names_a_file` pins it.
 
-**Dependabot and secret scanning alerts are still not read.** Surveyed across the
-estate first: all 13 repositories already run gitleaks in pre-commit, every
-Terraform repository runs Checkov, and 12 of 13 run pre-commit in CI *and* have
-`pre-commit / Pre-commit` as a required check. Each would need another App
-permission and re-approval.
+**Secret scanning, Dependabot and Actions secrets** are read the same way: one
+REST page per repository, skipped outright without the permission, and a
+tri-state where nil stays silent.
 
-**The residual gap, recorded rather than argued:** gitleaks in pre-commit is a
-*local* control. It runs only for people who have run `pre-commit install`, and
-`--no-verify` skips it — so a secret pushed from a fresh clone, from CI, or by
-someone who skipped the hook never meets it. GitHub secret scanning is the
-backstop for exactly that case, and nothing readable from a config file says
-whether it has ever fired. Revisit if a credential ever does leak, or if the
-estate stops being uniform.
+- **`security.open_secret_scanning_alerts` (high)** needs `Secret scanning
+  alerts: read`. It is the backstop for gitleaks, which runs only where someone
+  ran `pre-commit install` and did not pass `--no-verify`. The request sets
+  `hide_secret=true`, so the secret is never received, and only an alert's type
+  and creation date are parsed: its location and URL never reach the model,
+  state, logs or email.
+- **`security.open_dependabot_alerts`** needs `Dependabot alerts: read`
+  (`vulnerability_alerts`) and is graded as code scanning is. The endpoint
+  pages by cursor, so a full page of 100 says "at least". Where alerts are
+  switched off GitHub answers 403, which `fetch` retries: a few wasted seconds
+  per such repository, then silence.
+- **`security.old_secrets`** needs `Secrets: read`, which returns names and
+  dates, never values. A secret updated 12 months ago or more is low, 24 medium.
+
+**What the triage model is sent for these is counts and severities**
+(`PromptDetail`). Secret types, secret names, packages and the advisory ids of
+unfixed vulnerabilities go in the email only, and titles hold counts, as they
+reach the model and state too.
+
+**Known gaps.** The age of the App's own private key isn't visible: no API an
+installation can call reports it. Only repository secrets are aged, not
+environment or Dependabot secrets, which need other permissions.
 
 ## Checking an estate that is already declared
 

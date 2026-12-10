@@ -1,17 +1,21 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jay-withers/repo-agent/internal/digest"
 	"github.com/jay-withers/repo-agent/internal/github"
+	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
 )
@@ -327,5 +331,49 @@ func TestTheTemplatesCommitlintAndTheRepositorysFilesReachTheStandardCheck(t *te
 		!strings.Contains(found[0].Detail, "commitlint: commitlint.config.js isn't template-repo-base's") ||
 		!strings.Contains(found[0].Detail, "tf-module-pin: terraform/landingzones/main.tf:2: module source Azure/naming/azurerm") {
 		t.Errorf("got %+v", found)
+	}
+}
+
+func TestASecretScanningAlertsValueAndLocationGoNowhere(t *testing.T) {
+	fx := loadFixture(t, "full")
+	store := setupScenario(t, fx)
+	var logged bytes.Buffer
+	restore := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(restore) })
+	slog.SetDefault(slog.New(logging.NewHandler(&logged, "DEBUG", "root")))
+	fx.Permissions["secret_scanning_alerts"] = "read"
+	fx.SecretAlerts = map[string]json.RawMessage{"jay-withers/delta": json.RawMessage(`[{
+		"number": 7, "state": "open", "secret_type": "leaked_type", "secret_type_display_name": "Leaked Kind",
+		"created_at": "2026-11-27T18:00:00Z", "secret": "LEAK-value",
+		"url": "https://api.github.com/LEAK-url", "html_url": "https://github.com/LEAK-html",
+		"locations_url": "https://api.github.com/LEAK-locations",
+		"first_location_detected": {"path": "LEAK-path"}}]`)}
+	got := &captured{}
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := findingsOf(result, "security.open_secret_scanning_alerts"); len(found) != 1 || found[0].Repo != "jay-withers/delta" {
+		t.Fatalf("got %+v", found)
+	}
+	snapshot, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	email, err := json.Marshal(got.email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.prompt == "" || store.saved == nil || len(got.email) == 0 || logged.Len() == 0 {
+		t.Fatal("nothing to look through")
+	}
+	for name, text := range map[string]string{"result": string(snapshot), "digest": digest.Text(result) + digest.HTML(result),
+		"email": string(email), "prompt": got.prompt, "state": string(store.saved), "log": logged.String()} {
+		if strings.Contains(text, "LEAK") {
+			t.Errorf("the secret or its location reached the %s", name)
+		}
+	}
+	if strings.Contains(got.prompt, "Leaked Kind") || strings.Contains(string(store.saved), "Leaked Kind") {
+		t.Error("the secret type reached the prompt or the state")
 	}
 }

@@ -6,7 +6,7 @@ alpha's deploy failed: fix the release, then unblock the <DIRTY> lock-file PR.
 
 Themes: unpinned actions; stale branches & PRs
 
-35 finding(s), 34 new since last run:
+38 finding(s), 37 new since last run:
 
   [high] jay-withers/alpha: 1 failed deploy(s) not yet fixed (4d) [NEW]
       #21 'Deploy of v1.2.3 failed'. Each issue links the failed run. Fix the cause and re-run it; the next successful run closes the issue.
@@ -44,6 +44,12 @@ Themes: unpinned actions; stale branches & PRs
   [high] jay-withers/delta: Renovate has never opened a pull request here (30d) [NEW]
       renovate.json5 is present and Renovate has run, but in 30 days it has never opened a single update PR. Check the Dependency Dashboard issue: updates sitting under "Awaiting Schedule" mean no Renovate job has landed inside the preset's weekly window. "Create all awaiting schedule PRs at once" clears the backlog; triggering a run on its own does not, because the run re-evaluates the schedule and parks them again.
       https://github.com/jay-withers/delta
+  [high] jay-withers/delta: 2 open secret scanning alert(s) (2d) [NEW]
+      Types: `Slack API Token`, `custom_pattern`. Revoke or rotate each one, then close its alert: removing it from the code leaves it in git history.
+      https://github.com/jay-withers/delta/security/secret-scanning
+  [high] jay-withers/epsilon: 2 open Dependabot alert(s) (10d) [NEW]
+      1 critical, 1 medium. Worst first: `axios` GHSA-dddd-eeee-ffff, `lodash` GHSA-aaaa-bbbb-cccc. Merge the update that fixes each one, or dismiss it with a reason.
+      https://github.com/jay-withers/epsilon/security/dependabot
   [high] jay-withers/gamma: Renovate onboarding PR never merged (15d) [NEW]
       PR #1 is Renovate's onboarding pull request. Until it is merged Renovate opens no update PRs, so this repository looks configured but receives nothing.
       https://github.com/jay-withers/alpha/pull/1
@@ -62,6 +68,9 @@ Themes: unpinned actions; stale branches & PRs
   [medium] jay-withers/alpha: 2 pull request check(s) nothing requires [NEW]
       `Test` (ci.yml) not in this repository's `required_status_checks` in the github-repos catalogue, so a red run does not block a merge — and a Renovate pull request, auto-approved and auto-merged, never has a human to notice. Each runs on every pull request, so each can be required without leaving one pending. Read the exact context off `gh pr checks` rather than inferring it. CodeQL runs (ci.yml) but the catalogue entry does not set `code_scanning = true`, so a new alert does not block a merge. Set that rather than requiring the CodeQL status check.
       https://github.com/jay-withers/github-repos
+  [medium] jay-withers/alpha: 2 Actions secret(s) not updated in 12+ months (1032d) [NEW]
+      Last updated: `DEPLOY_KEY` (2024-02-01), `NPM_TOKEN` (2025-06-01). Rotate each and update it here, or delete any no workflow uses.
+      https://github.com/jay-withers/alpha/settings/secrets/actions
   [medium] jay-withers/alpha: workflow uses a retired runner image [NEW]
       ubuntu-20.04 (ci.yml, reusable.yml), windows-2019 (pr.yaml). A retired image stops being provisioned on a date GitHub sets, and every workflow asking for it fails that morning.
       https://github.com/jay-withers/alpha/tree/main/.github/workflows

@@ -340,3 +340,51 @@ func ParseRuns(raw []any) *[]model.WorkflowRun {
 	}
 	return &runs
 }
+
+// parsePage builds one item per object in a page, keeping nil as nil.
+func parsePage[T any](raw []any, parse func(map[string]any) T) *[]T {
+	if raw == nil {
+		return nil
+	}
+	out := []T{}
+	for _, item := range raw {
+		if entry := jv.Obj(item); entry != nil {
+			out = append(out, parse(entry))
+		}
+	}
+	return &out
+}
+
+// ParseSecretAlerts takes the type and date and nothing else from an alert.
+func ParseSecretAlerts(raw []any) *[]model.SecretScanningAlert {
+	return parsePage(raw, func(entry map[string]any) model.SecretScanningAlert {
+		kind := jv.Str(entry, "secret_type_display_name")
+		if kind == "" {
+			kind = jv.Str(entry, "secret_type")
+		}
+		if kind == "" {
+			kind = "unknown"
+		}
+		return model.SecretScanningAlert{Type: kind, CreatedAt: Timestamp(entry["created_at"])}
+	})
+}
+
+// ParseDependabotAlerts builds alerts from one page.
+func ParseDependabotAlerts(raw []any) *[]model.DependabotAlert {
+	return parsePage(raw, func(entry map[string]any) model.DependabotAlert {
+		advisory := jv.Obj(entry["security_advisory"])
+		return model.DependabotAlert{
+			Package:   jv.Str(jv.Obj(jv.Obj(entry["dependency"])["package"]), "name"),
+			GHSA:      jv.Str(advisory, "ghsa_id"),
+			Severity:  strings.ToLower(jv.Str(advisory, "severity")),
+			CreatedAt: Timestamp(entry["created_at"]),
+		}
+	})
+}
+
+// ParseActionsSecrets builds secrets from one page.
+func ParseActionsSecrets(raw []any) *[]model.ActionsSecret {
+	return parsePage(raw, func(entry map[string]any) model.ActionsSecret {
+		return model.ActionsSecret{Name: jv.Str(entry, "name"), UpdatedAt: Timestamp(entry["updated_at"])}
+	})
+}

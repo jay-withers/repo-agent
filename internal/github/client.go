@@ -69,8 +69,8 @@ func InstallationRepos(client *http.Client) ([]map[string]any, error) {
 }
 
 // repoFragment is one alias per repository. branchProtectionRules and
-// vulnerabilityAlerts are deliberately absent: they need permissions the App
-// lacks, and a permission error fails the whole batch.
+// vulnerabilityAlerts are deliberately absent: a permission error fails the
+// whole batch, where a REST read can skip a permission the App lacks.
 const repoFragment = `
   r%[1]d: repository(owner: %[2]s, name: %[3]s) {
     nameWithOwner
@@ -213,11 +213,15 @@ func RepoDetails(client *http.Client, fullNames []string) (map[string]map[string
 	return details, nil
 }
 
-// The App permissions GitHub calls "Code scanning alerts", "Issues" and "Actions".
+// The App permissions GitHub calls "Code scanning alerts", "Issues", "Actions",
+// "Secret scanning alerts", "Dependabot alerts" and "Secrets".
 const (
-	CodeScanningPermission = "security_events"
-	IssuesPermission       = "issues"
-	ActionsPermission      = "actions"
+	CodeScanningPermission   = "security_events"
+	IssuesPermission         = "issues"
+	ActionsPermission        = "actions"
+	SecretScanningPermission = "secret_scanning_alerts"
+	DependabotPermission     = "vulnerability_alerts"
+	SecretsPermission        = "secrets"
 )
 
 // perRepo maps a repository whose page could not be read to nil ("could not tell").
@@ -259,15 +263,23 @@ func perRepo(client *http.Client, fullNames []string, permission, logMissing, lo
 	return out, nil
 }
 
-func openPage(path string) func(string) (string, fetch.Params) {
+func openPage(path string, extra ...[2]string) func(string) (string, fetch.Params) {
 	return func(string) (string, fetch.Params) {
-		return path, fetch.Params{{"state", "open"}, {"per_page", strconv.Itoa(PageSize)}}
+		return path, append(fetch.Params{{"state", "open"}, {"per_page", strconv.Itoa(PageSize)}}, extra...)
 	}
 }
 
 func asList(raw any) ([]any, bool) {
 	list, ok := raw.([]any)
 	return list, ok
+}
+
+// listUnder finds the list in a reply that wraps it with a total.
+func listUnder(key string) func(any) ([]any, bool) {
+	return func(raw any) ([]any, bool) {
+		list, ok := jv.Obj(raw)[key].([]any)
+		return list, ok
+	}
 }
 
 // CodeScanningAlerts is one page of open alerts per repository.
@@ -284,18 +296,42 @@ func OpenIssues(client *http.Client, fullNames []string) (map[string][]any, erro
 		"issues unavailable for %s: %s", openPage("issues"), asList)
 }
 
+// SecretScanningAlerts is one page of open alerts per repository. hide_secret
+// keeps the secrets themselves out of the reply.
+func SecretScanningAlerts(client *http.Client, fullNames []string) (map[string][]any, error) {
+	return perRepo(client, fullNames, SecretScanningPermission,
+		"App lacks the secret_scanning_alerts permission; not reading secret scanning alerts",
+		"no secret scanning alerts for %s: %s",
+		openPage("secret-scanning/alerts", [2]string{"hide_secret", "true"}), asList)
+}
+
+// DependabotAlerts is one page of open alerts per repository. The endpoint
+// pages by cursor and rejects `page`.
+func DependabotAlerts(client *http.Client, fullNames []string) (map[string][]any, error) {
+	return perRepo(client, fullNames, DependabotPermission,
+		"App lacks the vulnerability_alerts permission; not reading Dependabot alerts",
+		"no Dependabot alerts for %s: %s", openPage("dependabot/alerts"), asList)
+}
+
+// ActionsSecrets is each repository's Actions secrets, names and dates only.
+// GitHub allows 100 per repository, so one page is all of them.
+func ActionsSecrets(client *http.Client, fullNames []string) (map[string][]any, error) {
+	page := func(string) (string, fetch.Params) {
+		return "actions/secrets", fetch.Params{{"per_page", strconv.Itoa(PageSize)}}
+	}
+	return perRepo(client, fullNames, SecretsPermission,
+		"App lacks the secrets permission; not reading Actions secrets",
+		"Actions secrets unavailable for %s: %s", page, listUnder("secrets"))
+}
+
 // LatestRuns is one page of each repository's newest runs on its default branch.
 func LatestRuns(client *http.Client, defaultBranches map[string]string) (map[string][]any, error) {
 	page := func(fullName string) (string, fetch.Params) {
 		return "actions/runs", fetch.Params{{"branch", defaultBranches[fullName]}, {"per_page", strconv.Itoa(PageSize)}}
 	}
-	runs := func(raw any) ([]any, bool) {
-		list, ok := jv.Obj(raw)["workflow_runs"].([]any)
-		return list, ok
-	}
 	return perRepo(client, slices.Sorted(maps.Keys(defaultBranches)), ActionsPermission,
 		"App lacks the actions permission; not reading workflow runs",
-		"workflow runs unavailable for %s: %s", page, runs)
+		"workflow runs unavailable for %s: %s", page, listUnder("workflow_runs"))
 }
 
 // CatalogueEntry is what the catalogue's ruleset enforces on one repository.

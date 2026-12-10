@@ -421,3 +421,80 @@ func TestLatestRunsReadsNothingWithoutTheActionsPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityReadsAskNothingWithoutThePermission(t *testing.T) {
+	setup(t)
+	f := &fake{routes: tokenRoutes(map[string]any{"metadata": "read", "security_events": "read", "actions": "read"}, "2099-01-01T00:00:00Z")}
+	client := &http.Client{Transport: f}
+	for _, read := range []func(*http.Client, []string) (map[string][]any, error){SecretScanningAlerts, DependabotAlerts, ActionsSecrets} {
+		if got, err := read(client, []string{"o/a"}); err != nil || len(got) != 0 {
+			t.Errorf("got %v %v", got, err)
+		}
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "/repos/") {
+			t.Errorf("asked anyway: %s", c)
+		}
+	}
+}
+
+func TestSecurityReadsAskForOpenAlertsAndNeverForTheSecretItself(t *testing.T) {
+	setup(t)
+	queries := map[string]string{}
+	routes := tokenRoutes(map[string]any{"secret_scanning_alerts": "read", "vulnerability_alerts": "read", "secrets": "read"}, "2099-01-01T00:00:00Z")
+	route := func(name string, body any) route {
+		return func(r *http.Request) (int, any) { queries[name] = r.URL.RawQuery; return 200, body }
+	}
+	routes["GET /repos/o/a/secret-scanning/alerts"] = route("secret-scanning", []any{map[string]any{
+		"secret_type": "aws_key", "secret_type_display_name": "AWS Key", "created_at": "2026-11-01T00:00:00Z",
+		"secret": "AKIA-LEAKED", "html_url": "https://leak",
+	}, map[string]any{"secret_type": "custom_pattern"}, "not an object"})
+	routes["GET /repos/o/a/dependabot/alerts"] = route("dependabot", []any{map[string]any{
+		"created_at": "2026-11-01T00:00:00Z", "dependency": map[string]any{"package": map[string]any{"name": "lodash"}},
+		"security_advisory": map[string]any{"ghsa_id": "GHSA-aaaa", "severity": "HIGH"},
+	}, "not an object"})
+	routes["GET /repos/o/a/actions/secrets"] = route("secrets", map[string]any{"total_count": 1, "secrets": []any{
+		map[string]any{"name": "TOKEN", "updated_at": "2025-01-02T00:00:00Z", "created_at": "2024-01-01T00:00:00Z"}, "not an object",
+	}})
+	client := &http.Client{Transport: &fake{routes: routes}}
+
+	secrets, err := SecretScanningAlerts(client, []string{"o/a", "o/off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ParseSecretAlerts(secrets["o/a"])
+	if got == nil || len(*got) != 2 || (*got)[0].Type != "AWS Key" || (*got)[0].CreatedAt == nil || (*got)[1].Type != "custom_pattern" {
+		t.Fatalf("got %+v", got)
+	}
+	if queries["secret-scanning"] != "state=open&per_page=100&hide_secret=true" {
+		t.Errorf("asked %q", queries["secret-scanning"])
+	}
+	if ParseSecretAlerts(secrets["o/off"]) != nil {
+		t.Error("unreadable is unknown")
+	}
+
+	deps, err := DependabotAlerts(client, []string{"o/a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := ParseDependabotAlerts(deps["o/a"])
+	if d == nil || len(*d) != 1 || (*d)[0].Package != "lodash" || (*d)[0].GHSA != "GHSA-aaaa" || (*d)[0].Severity != "high" || (*d)[0].CreatedAt == nil {
+		t.Fatalf("got %+v", d)
+	}
+	// This endpoint pages by cursor and rejects `page`.
+	if queries["dependabot"] != "state=open&per_page=100" {
+		t.Errorf("asked %q", queries["dependabot"])
+	}
+
+	actions, err := ActionsSecrets(client, []string{"o/a", "o/off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := ParseActionsSecrets(actions["o/a"])
+	if a == nil || len(*a) != 1 || (*a)[0].Name != "TOKEN" || (*a)[0].UpdatedAt.Year() != 2025 {
+		t.Fatalf("got %+v", a)
+	}
+	if queries["secrets"] != "per_page=100" || ParseActionsSecrets(actions["o/off"]) != nil || ParseDependabotAlerts(nil) != nil {
+		t.Errorf("asked %q", queries["secrets"])
+	}
+}

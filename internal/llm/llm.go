@@ -80,7 +80,8 @@ You may also suggest improvements the scanner does not check for. These are ` +
 	`runner versions, shared Renovate preset, required checks nothing reports, ` +
 	`pull request checks the catalogue does not require, workflow token permissions, ` +
 	`pull_request_target misuse, Dockerfile base image pinning and USER, abandoned ` +
-	`pull requests, stale branches, open CodeQL code scanning alerts, Makefile ` +
+	`pull requests, stale branches, open CodeQL code scanning alerts, open secret ` +
+	`scanning alerts, open Dependabot alerts, Actions secrets not rotated, Makefile ` +
 	`targets, pre-commit hooks and their pins, commitlint config, workflow job timeouts ` +
 	`and state-lock concurrency, Terraform module pins.
 8. Be specific to what you were shown. "Add tests" is worthless; "the Dockerfile ` +

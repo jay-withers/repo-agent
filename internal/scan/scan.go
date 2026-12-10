@@ -134,21 +134,26 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		}
 	}
 
-	alerts, err := github.CodeScanningAlerts(client, wanted)
-	if err != nil {
-		log.Warn(fmt.Sprintf("code scanning alerts unavailable, continuing without them: %s", err))
-		alerts = map[string][]any{}
+	// orNothing: a failed read costs its checks, never the scan.
+	orNothing := func(what string, pages map[string][]any, err error) map[string][]any {
+		if err != nil {
+			log.Warn(fmt.Sprintf("%s unavailable, continuing without them: %s", what, err))
+			return map[string][]any{}
+		}
+		return pages
 	}
-	issues, err := github.OpenIssues(client, wanted)
-	if err != nil {
-		log.Warn(fmt.Sprintf("issues unavailable, continuing without them: %s", err))
-		issues = map[string][]any{}
-	}
-	runs, err := github.LatestRuns(client, branches)
-	if err != nil {
-		log.Warn(fmt.Sprintf("workflow runs unavailable, continuing without them: %s", err))
-		runs = map[string][]any{}
-	}
+	pages, err := github.CodeScanningAlerts(client, wanted)
+	alerts := orNothing("code scanning alerts", pages, err)
+	pages, err = github.SecretScanningAlerts(client, wanted)
+	secretAlerts := orNothing("secret scanning alerts", pages, err)
+	pages, err = github.DependabotAlerts(client, wanted)
+	dependabot := orNothing("Dependabot alerts", pages, err)
+	pages, err = github.ActionsSecrets(client, wanted)
+	secrets := orNothing("Actions secrets", pages, err)
+	pages, err = github.OpenIssues(client, wanted)
+	issues := orNothing("issues", pages, err)
+	pages, err = github.LatestRuns(client, branches)
+	runs := orNothing("workflow runs", pages, err)
 	presetRepo := settings.Get().FreezeRepo
 	var freeze *model.Freeze
 	if presetRepo != "" && slices.ContainsFunc(wanted, func(n string) bool { return strings.EqualFold(n, presetRepo) }) {
@@ -156,6 +161,9 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	}
 	for i := range repos {
 		repos[i].CodeScanningAlerts = github.ParseAlerts(alerts[repos[i].FullName])
+		repos[i].SecretAlerts = github.ParseSecretAlerts(secretAlerts[repos[i].FullName])
+		repos[i].DependabotAlerts = github.ParseDependabotAlerts(dependabot[repos[i].FullName])
+		repos[i].ActionsSecrets = github.ParseActionsSecrets(secrets[repos[i].FullName])
 		repos[i].OpenIssues = github.ParseIssues(issues[repos[i].FullName])
 		repos[i].RunsOnMain = github.ParseRuns(runs[repos[i].FullName])
 		if strings.EqualFold(repos[i].FullName, presetRepo) {

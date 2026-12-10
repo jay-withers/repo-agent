@@ -31,8 +31,9 @@ once, on a dependency PR nobody reads closely.
 
 1. **Fetch** — the REST installation list, then one batched GraphQL query for
    the Renovate config, README, Dockerfile, workflow files, open pull requests,
-   branches and newest releases of each repository, and one REST page of
-   recent workflow runs on each default branch.
+   branches and newest releases of each repository, then one REST page each of
+   its issues, recent runs on the default branch, open code scanning, secret
+   scanning and Dependabot alerts, and Actions secret names.
 2. **Check** — pure functions turn each snapshot into findings. Everything
    the digest reports as fact is established here.
 3. **Triage** — DeepSeek orders those findings and writes a short paragraph of
@@ -98,6 +99,9 @@ itself failed (an empty account answers 402); the subject stays as it is.
 | `estate.incomplete_terraform_lock` | high | Providers locked for fewer platforms than run Terraform |
 | `estate.not_shared_preset` | low | Renovate config does not extend the estate's shared preset |
 | `security.open_code_scanning_alerts` | high/medium/low | Open code scanning alerts (CodeQL, and Trivy's image findings), graded by the worst; silent where code scanning has never run or the App lacks the permission |
+| `security.open_secret_scanning_alerts` | high | Open secret scanning alerts, with their types. The secrets and where they are is never read; silent where secret scanning is off or the App lacks the permission |
+| `security.open_dependabot_alerts` | high/medium/low | Open Dependabot alerts, graded by the worst, naming package and advisory; silent where they are off or the App lacks the permission |
+| `security.old_secrets` | low/medium | Repository Actions secrets not updated in 12+ months, by name; medium when any is 24+ months. Silent where the App lacks the permission |
 | `workflows.unpinned_actions` | high | Third-party action referenced by a mutable tag |
 | `workflows.unpinned_first_party_actions` | low | GitHub-owned action on a tag |
 | `workflows.outdated_shared_workflows` | low/medium | The oldest SHA pin to `jay-withers/workflows` (by its `# vX.Y.Z` comment) is a minor or more behind that repo's highest stable release; medium when a major behind. Patch lag is silent |
@@ -183,7 +187,9 @@ run. Worth knowing what setting it switches on: repository names, the findings,
 and truncated Renovate config, README and Dockerfile text are sent to DeepSeek,
 which is China-hosted and whose terms permit training on inputs. Only
 repositories that actually have a finding are described in the prompt, and each
-file is clipped hard before it goes — a cost control and a privacy one.
+file is clipped hard before it goes — a cost control and a privacy one. For
+secret scanning, Dependabot and secret age findings only counts and severities
+are sent: no secret types, secret names, packages or advisory ids.
 
 **No search API, ever.** GitHub's search endpoints have a far tighter secondary
 rate limit than the core API, and they signal it with **403, not 429**. Four
@@ -257,9 +263,12 @@ needs no diary entry to rotate.
 
 Create it under your account with these **read-only** permissions — Metadata,
 Contents, Issues, Pull requests, Checks, Actions, Administration, Code scanning
-alerts — and install it on **all repositories**, so a new repo is covered without
-a config change. Code scanning alerts, Issues and Actions are optional: without them the code scanning, delivery and
-failing-on-main checks are silent and nothing else changes.
+alerts, Secret scanning alerts, Dependabot alerts, Secrets — and install it on
+**all repositories**, so a new repo is covered without a config change. Code
+scanning alerts, Issues, Actions, Secret scanning alerts, Dependabot alerts and
+Secrets are optional: without them the code scanning, delivery, failing-on-main,
+secret scanning, Dependabot and secret age checks are silent and nothing else
+changes.
 
 Then record the App ID and download the private key. The installation ID is
 **not** configured: it is looked up from the App's own credentials, which is one

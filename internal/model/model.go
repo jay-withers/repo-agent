@@ -67,6 +67,27 @@ type CodeScanningAlert struct {
 	Tool      string
 }
 
+// SecretScanningAlert is all that is read of one open secret scanning alert:
+// never the secret, where it is, or the alert's URL.
+type SecretScanningAlert struct {
+	Type      string
+	CreatedAt *time.Time
+}
+
+// DependabotAlert is one open Dependabot alert.
+type DependabotAlert struct {
+	Package   string
+	GHSA      string
+	Severity  string
+	CreatedAt *time.Time
+}
+
+// ActionsSecret is a repository's Actions secret: GitHub never returns its value.
+type ActionsSecret struct {
+	Name      string
+	UpdatedAt *time.Time
+}
+
 // DashboardTitle is the title Renovate gives its Dependency Dashboard issue.
 const DashboardTitle = "Dependency Dashboard"
 
@@ -168,6 +189,9 @@ type RepoSnapshot struct {
 	Releases           []Release
 	CodeScanningAlerts *[]CodeScanningAlert
 	OpenIssues         *[]Issue
+	SecretAlerts       *[]SecretScanningAlert
+	DependabotAlerts   *[]DependabotAlert
+	ActionsSecrets     *[]ActionsSecret
 	// The most recently merged pull requests, one page.
 	MergedPRs *[]PullRequest
 	// Set only on the shared preset's own repository, and only when it was read.

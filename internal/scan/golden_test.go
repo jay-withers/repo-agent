@@ -48,6 +48,9 @@ type fixture struct {
 	AlertsMissing []string                   `json:"alerts_missing"`
 	Issues        map[string]json.RawMessage `json:"issues"`
 	Runs          map[string]json.RawMessage `json:"runs"`
+	SecretAlerts  map[string]json.RawMessage `json:"secret_alerts"`
+	Dependabot    map[string]json.RawMessage `json:"dependabot_alerts"`
+	Secrets       map[string]json.RawMessage `json:"secrets"`
 	Catalogue     *string                    `json:"catalogue"`
 	Freeze        *string                    `json:"freeze"`
 	DetailError   string                     `json:"detail_error"`
@@ -123,6 +126,14 @@ func reply(status int, body any) *http.Response {
 		Body: io.NopCloser(bytes.NewReader(data))}
 }
 
+// perRepoPage is one repository's page, or the 404 GitHub gives where the feature is off.
+func perRepoPage(pages map[string]json.RawMessage, path, suffix string) *http.Response {
+	if page, ok := pages[strings.TrimSuffix(strings.TrimPrefix(path, "/repos/"), suffix)]; ok {
+		return reply(200, page)
+	}
+	return reply(404, map[string]any{"message": "Not Found"})
+}
+
 func (tr transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var body map[string]any
 	if req.Body != nil {
@@ -150,6 +161,12 @@ func (tr transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				return reply(404, map[string]any{"message": "no analysis found"}), nil
 			}
 			return reply(200, page), nil
+		case strings.HasSuffix(path, "/secret-scanning/alerts"):
+			return perRepoPage(fx.SecretAlerts, path, "/secret-scanning/alerts"), nil
+		case strings.HasSuffix(path, "/dependabot/alerts"):
+			return perRepoPage(fx.Dependabot, path, "/dependabot/alerts"), nil
+		case strings.HasSuffix(path, "/actions/secrets"):
+			return perRepoPage(fx.Secrets, path, "/actions/secrets"), nil
 		case strings.HasSuffix(path, "/issues"):
 			name := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/"), "/issues")
 			if page, ok := fx.Issues[name]; ok {

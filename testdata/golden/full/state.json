@@ -14,6 +14,12 @@
       "check": "workflows.retired_runners",
       "title": "workflow uses a retired runner image"
     },
+    "20b6c50afd6b": {
+      "first_seen": "2026-11-29",
+      "repo": "jay-withers/alpha",
+      "check": "security.old_secrets",
+      "title": "2 Actions secret(s) not updated in 12+ months"
+    },
     "20b845ac3091": {
       "first_seen": "2026-11-29",
       "repo": "jay-withers/beta",
@@ -134,6 +140,12 @@
       "check": "estate.not_shared_preset",
       "title": "Renovate config does not extend the shared preset"
     },
+    "aa2015e510b1": {
+      "first_seen": "2026-11-29",
+      "repo": "jay-withers/delta",
+      "check": "security.open_secret_scanning_alerts",
+      "title": "2 open secret scanning alert(s)"
+    },
     "b90a7e54db0e": {
       "first_seen": "2026-11-29",
       "repo": "jay-withers/alpha",
@@ -169,6 +181,12 @@
       "repo": "jay-withers/alpha",
       "check": "standard.drift",
       "title": "3 repo-standard rule break(s): workflow-timeout"
+    },
+    "cc87bc8f3ca9": {
+      "first_seen": "2026-11-29",
+      "repo": "jay-withers/epsilon",
+      "check": "security.open_dependabot_alerts",
+      "title": "2 open Dependabot alert(s)"
     },
     "cd64962fcfec": {
       "first_seen": "2026-11-29",
