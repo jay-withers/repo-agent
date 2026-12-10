@@ -265,11 +265,12 @@ interpolated: `") { evil }` is a legal GitHub repository name. Tree
 score; they add response size, which ten repositories' Terraform keeps small.
 
 **`branchProtectionRules` and `vulnerabilityAlerts` are deliberately absent**
-from that query. Both need permissions beyond the App's read-only
-metadata/contents/pull-requests/code-scanning/issues/actions set, and GraphQL reports a permission failure
-as an `errors` entry — which `fetch.GraphQL` turns into an error that
-fails the whole batch, not just the field. Adding either means widening the App
-first.
+from that query. GraphQL reports a permission failure as an `errors` entry —
+which `fetch.GraphQL` turns into an error that fails the whole batch, not just
+the field — so adding either means widening the App first. Dependabot alerts
+are read per repository over REST instead, like code scanning and secret
+scanning alerts, issues, workflow runs and Actions secrets: a permission the
+App lacks then costs only its own checks.
 
 A failed detail query **degrades** the run rather than ending it: the REST list
 alone still reports every repository and every hygiene finding.
@@ -278,8 +279,8 @@ alone still reports every repository and every hygiene finding.
 (`iss` = app id, `iat` backdated 60s for clock skew, `exp` ≤ 600s or GitHub
 401s) → `GET /app/installations` → `POST /app/installations/{id}/access_tokens`
 → a `ghs_…` token good for an hour, cached until two minutes before it
-expires, with the permissions GitHub granted it (which is how the alerts,
-issues and workflow-run reads know to skip a permission the App lacks). All App permissions are
+expires, with the permissions GitHub granted it (which is how the REST reads
+know to skip a permission the App lacks). All App permissions are
 read-only; it is installed on all repositories so a new repo is covered with no
 config change.
 

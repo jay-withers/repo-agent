@@ -84,8 +84,9 @@ make url       # says there's none: it's a job with no ingress
 - **Checks are pure `func(model.RepoSnapshot) []model.Finding`** with no I/O
   (`internal/checks`), tested by building a snapshot.
 - **A tri-state's nil stays silent**: `InCatalogue`, `CodeScanningAlerts`,
-  `OpenIssues`, `Branches`, `RenovatePREver`, `MergedPRs`, `RequiredChecks`,
-  `RunsOnMain`, `SharedWorkflows` (pointers). In `RequiredChecks`, a pointer to an empty slice is a claim, not an unknown.
+  `SecretAlerts`, `DependabotAlerts`, `ActionsSecrets`, `OpenIssues`,
+  `Branches`, `RenovatePREver`, `MergedPRs`, `RequiredChecks`, `RunsOnMain`,
+  `SharedWorkflows` (pointers). In `RequiredChecks`, a pointer to an empty slice is a claim, not an unknown.
 - Repos with a topic in `ignore_topics` (`no-scan,tutorial`) are skipped but
   named in the digest.
 - The `deploy-failed` / `build-failed` / `terraform-pending` / `deploy-pending` **label names
@@ -111,6 +112,11 @@ make url       # says there's none: it's a job with no ingress
   China-hosted and may train on inputs. A finding whose detail names files
   sets `PromptDetail`, which the prompt sends instead (`standard.drift`). Use `deepseek-flash`, not the
   `deepseek-chat` alias.
+- **Secret types, secret names, Dependabot packages and advisory ids never go to
+  DeepSeek or into a title**: they are `Detail` only
+  ([alerts](docs/checks.md#security-alerts-and-secret-age)). A secret scanning
+  alert is parsed as type and date alone, requested with `hide_secret=true`.
+  A repository with one open sends no file contents or finding details.
 
 ### GitHub API ([GitHub API](docs/design.md#github-api))
 
@@ -118,7 +124,7 @@ make url       # says there's none: it's a job with no ingress
   `internal/fetch` retries.
 - The detail query batches ten repos, with names passed as **variables**.
   Adding `branchProtectionRules` or `vulnerabilityAlerts` means widening the
-  App first, or the whole batch fails.
+  App first, or the whole batch fails. Alerts are read over REST instead.
 - App auth is a hand-rolled RS256 JWT on golang-jwt (v5). All App
   permissions are read-only.
 

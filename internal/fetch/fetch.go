@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -117,7 +118,7 @@ func do(client *http.Client, method, target string, headers map[string]string, b
 func success(status int) bool { return status >= 200 && status < 300 }
 
 // retrying runs one request up to `attempts` times; parse returns a *Error to retry.
-func retrying(client *http.Client, method, target string, headers map[string]string, body []byte, attempts int, parse func([]byte) (any, error)) (any, error) {
+func retrying(client *http.Client, method, target string, headers map[string]string, body []byte, attempts int, parse func(http.Header, []byte) (any, error)) (any, error) {
 	var last error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		resp, data, err := do(client, method, target, headers, body)
@@ -129,7 +130,7 @@ func retrying(client *http.Client, method, target string, headers map[string]str
 				// Not retried: a 401 or a 404 will say the same thing again.
 				return nil, errorf("%d from %s", resp.StatusCode, target)
 			default:
-				result, perr := parse(data)
+				result, perr := parse(resp.Header, data)
 				var fe *Error
 				if perr == nil || !errors.As(perr, &fe) {
 					return result, perr
@@ -150,7 +151,23 @@ func retrying(client *http.Client, method, target string, headers map[string]str
 
 // GetJSON GETs target and decodes the JSON, retrying transient failures.
 func GetJSON(client *http.Client, target string, headers map[string]string, params Params) (any, error) {
-	return retrying(client, http.MethodGet, withParams(target, params), headers, nil, DefaultAttempts, decode)
+	body, _, err := GetPage(client, target, headers, params)
+	return body, err
+}
+
+var nextLinkRe = regexp.MustCompile(`<([^>]*)>;\s*rel="next"`)
+
+// GetPage is GetJSON that also returns the Link header's "next" URL, or "".
+func GetPage(client *http.Client, target string, headers map[string]string, params Params) (any, string, error) {
+	next := ""
+	body, err := retrying(client, http.MethodGet, withParams(target, params), headers, nil, DefaultAttempts,
+		func(h http.Header, data []byte) (any, error) {
+			if m := nextLinkRe.FindStringSubmatch(h.Get("Link")); m != nil {
+				next = m[1]
+			}
+			return decode(data)
+		})
+	return body, next, err
 }
 
 func decode(data []byte) (any, error) {
@@ -194,7 +211,7 @@ func GraphQL(client *http.Client, target, query string, variables map[string]any
 	if err != nil {
 		return nil, err
 	}
-	return retrying(client, http.MethodPost, target, headers, payload, DefaultAttempts, func(data []byte) (any, error) {
+	return retrying(client, http.MethodPost, target, headers, payload, DefaultAttempts, func(_ http.Header, data []byte) (any, error) {
 		v, err := decode(data)
 		if err != nil {
 			return nil, err

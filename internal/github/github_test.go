@@ -7,8 +7,10 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -418,6 +420,149 @@ func TestLatestRunsReadsNothingWithoutTheActionsPermission(t *testing.T) {
 	for _, c := range f.calls {
 		if strings.Contains(c, "actions/runs") {
 			t.Errorf("asked anyway: %s", c)
+		}
+	}
+}
+
+func TestSecurityReadsAskNothingWithoutThePermission(t *testing.T) {
+	setup(t)
+	f := &fake{routes: tokenRoutes(map[string]any{"metadata": "read", "security_events": "read", "actions": "read"}, "2099-01-01T00:00:00Z")}
+	client := &http.Client{Transport: f}
+	for _, read := range []func(*http.Client, []string) (map[string][]any, map[string]bool, error){SecretScanningAlerts, DependabotAlerts} {
+		if got, _, err := read(client, []string{"o/a"}); err != nil || len(got) != 0 {
+			t.Errorf("got %v %v", got, err)
+		}
+	}
+	if got, err := ActionsSecrets(client, []string{"o/a"}); err != nil || len(got) != 0 {
+		t.Errorf("got %v %v", got, err)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "/repos/") {
+			t.Errorf("asked anyway: %s", c)
+		}
+	}
+}
+
+func TestSecurityReadsAskForOpenAlertsAndNeverForTheSecretItself(t *testing.T) {
+	setup(t)
+	queries := map[string]string{}
+	routes := tokenRoutes(map[string]any{"secret_scanning_alerts": "read", "vulnerability_alerts": "read", "secrets": "read"}, "2099-01-01T00:00:00Z")
+	route := func(name string, body any) route {
+		return func(r *http.Request) (int, any) { queries[name] = r.URL.RawQuery; return 200, body }
+	}
+	routes["GET /repos/o/a/secret-scanning/alerts"] = route("secret-scanning", []any{map[string]any{
+		"secret_type": "aws_key", "secret_type_display_name": "AWS Key", "created_at": "2026-11-01T00:00:00Z",
+		"secret": "AKIA-LEAKED", "html_url": "https://leak",
+	}, map[string]any{"secret_type": "custom_pattern"}, "not an object"})
+	routes["GET /repos/o/a/dependabot/alerts"] = route("dependabot", []any{map[string]any{
+		"created_at": "2026-11-01T00:00:00Z", "dependency": map[string]any{"package": map[string]any{"name": "lodash"}},
+		"security_advisory": map[string]any{"ghsa_id": "GHSA-aaaa", "severity": "HIGH"},
+	}, "not an object"})
+	routes["GET /repos/o/a/actions/secrets"] = route("secrets", map[string]any{"total_count": 1, "secrets": []any{
+		map[string]any{"name": "TOKEN", "updated_at": "2025-01-02T00:00:00Z", "created_at": "2024-01-01T00:00:00Z"}, "not an object",
+	}})
+	client := &http.Client{Transport: &fake{routes: routes}}
+
+	secrets, _, err := SecretScanningAlerts(client, []string{"o/a", "o/off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ParseSecretAlerts(secrets["o/a"])
+	if got == nil || len(*got) != 2 || (*got)[0].Type != "AWS Key" || (*got)[0].CreatedAt == nil || (*got)[1].Type != "custom_pattern" {
+		t.Fatalf("got %+v", got)
+	}
+	if queries["secret-scanning"] != "state=open&per_page=100&hide_secret=true" {
+		t.Errorf("asked %q", queries["secret-scanning"])
+	}
+	if ParseSecretAlerts(secrets["o/off"]) != nil {
+		t.Error("unreadable is unknown")
+	}
+
+	deps, _, err := DependabotAlerts(client, []string{"o/a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := ParseDependabotAlerts(deps["o/a"])
+	if d == nil || len(*d) != 1 || (*d)[0].Package != "lodash" || (*d)[0].GHSA != "GHSA-aaaa" || (*d)[0].Severity != "high" || (*d)[0].CreatedAt == nil {
+		t.Fatalf("got %+v", d)
+	}
+	// This endpoint pages by cursor and rejects `page`.
+	if queries["dependabot"] != "state=open&per_page=100" {
+		t.Errorf("asked %q", queries["dependabot"])
+	}
+
+	actions, err := ActionsSecrets(client, []string{"o/a", "o/off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := ParseActionsSecrets(actions["o/a"])
+	if a == nil || len(*a) != 1 || (*a)[0].Name != "TOKEN" || (*a)[0].UpdatedAt.Year() != 2025 {
+		t.Fatalf("got %+v", a)
+	}
+	if queries["secrets"] != "per_page=100" || ParseActionsSecrets(actions["o/off"]) != nil || ParseDependabotAlerts(nil) != nil {
+		t.Errorf("asked %q", queries["secrets"])
+	}
+}
+
+// linked serves cursor pages: `after` picks the page, and every page but the last links the next.
+type linked struct {
+	pages   int
+	host    string
+	failAt  int
+	queries []string
+}
+
+func (l *linked) RoundTrip(req *http.Request) (*http.Response, error) {
+	reply := func(code int, link string, body any) (*http.Response, error) {
+		data, _ := json.Marshal(body)
+		h := http.Header{}
+		if link != "" {
+			h.Set("Link", link)
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(bytes.NewReader(data)), Header: h}, nil
+	}
+	switch {
+	case req.URL.Path == "/app/installations":
+		return reply(200, "", []any{map[string]any{"id": 7}})
+	case req.Method == "POST":
+		return reply(201, "", map[string]any{"token": "ghs_x", "expires_at": "2099-01-01T00:00:00Z",
+			"permissions": map[string]any{"secret_scanning_alerts": "read", "vulnerability_alerts": "read"}})
+	}
+	if req.URL.Host != "api.github.com" {
+		return nil, fmt.Errorf("the token was sent to %s", req.URL.Host)
+	}
+	l.queries = append(l.queries, req.URL.RawQuery)
+	n, _ := strconv.Atoi(req.URL.Query().Get("after"))
+	if l.failAt > 0 && n == l.failAt {
+		return reply(404, "", map[string]any{})
+	}
+	link := ""
+	if n+1 < l.pages {
+		link = fmt.Sprintf(`<https://%s/repositories/1/x?per_page=100&after=%d>; rel="next", <https://%s/x>; rel="first"`, l.host, n+1, l.host)
+	}
+	return reply(200, link, []any{map[string]any{"number": n}})
+}
+
+func TestAlertReadsFollowTheNextLinkUpToACap(t *testing.T) {
+	reads := map[string]func(*http.Client, []string) (map[string][]any, map[string]bool, error){
+		"dependabot": DependabotAlerts, "secret scanning": SecretScanningAlerts,
+	}
+	for name, read := range reads {
+		for _, c := range []struct {
+			pages, failAt, want int
+			more                bool
+		}{{1, 0, 1, false}, {3, 0, 3, false}, {10, 0, 10, false}, {12, 0, 10, true}, {3, 2, 2, true}} {
+			setup(t)
+			l := &linked{pages: c.pages, failAt: c.failAt, host: "elsewhere.example"}
+			got, more, err := read(&http.Client{Transport: l}, []string{"o/a"})
+			if err != nil || len(got["o/a"]) != c.want || more["o/a"] != c.more {
+				t.Errorf("%s %+v: %d alerts, more %v, %v", name, c, len(got["o/a"]), more["o/a"], err)
+			}
+			for _, q := range l.queries {
+				if !strings.HasPrefix(q, "state=open&per_page=100") || (name == "secret scanning") != strings.Contains(q, "hide_secret=true") {
+					t.Errorf("%s asked %q", name, q)
+				}
+			}
 		}
 	}
 }

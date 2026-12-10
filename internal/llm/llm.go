@@ -80,7 +80,8 @@ You may also suggest improvements the scanner does not check for. These are ` +
 	`runner versions, shared Renovate preset, required checks nothing reports, ` +
 	`pull request checks the catalogue does not require, workflow token permissions, ` +
 	`pull_request_target misuse, Dockerfile base image pinning and USER, abandoned ` +
-	`pull requests, stale branches, open CodeQL code scanning alerts, Makefile ` +
+	`pull requests, stale branches, open CodeQL code scanning alerts, open secret ` +
+	`scanning alerts, open Dependabot alerts, Actions secrets not rotated, Makefile ` +
 	`targets, pre-commit hooks and their pins, commitlint config, workflow job timeouts ` +
 	`and state-lock concurrency, Terraform module pins.
 8. Be specific to what you were shown. "Add tests" is worthless; "the Dockerfile ` +
@@ -421,7 +422,16 @@ func apply(findings []model.Finding, reply Reply) []model.Finding {
 	return append(ordered, dropped...)
 }
 
-// UserPrompt is compact ensure_ascii JSON: the bytes the Python sent.
+// withheld replaces what a repository with a leaked secret would otherwise quote.
+const withheld = "Withheld: this repository has an open secret scanning alert."
+
+func hasOpenSecret(r model.RepoSnapshot) bool {
+	return r.SecretAlerts != nil && len(*r.SecretAlerts) > 0
+}
+
+// UserPrompt is compact ensure_ascii JSON: the bytes the Python sent. A
+// repository with an open secret scanning alert sends no file contents, and no
+// finding detail that could quote them: the secret may be in any of it.
 func UserPrompt(findings []model.Finding, repos []model.RepoSnapshot) string {
 	byName := map[string]model.RepoSnapshot{}
 	for _, r := range repos {
@@ -443,6 +453,9 @@ func UserPrompt(findings []model.Finding, repos []model.RepoSnapshot) string {
 		if !ok {
 			continue
 		}
+		if hasOpenSecret(repo) {
+			repo.RenovateConfig, repo.Readme, repo.Dockerfile = nil, nil, nil
+		}
 		context = append(context, pyfmt.Object{
 			{Key: "repo", Value: name},
 			{Key: "description", Value: repo.Description},
@@ -460,6 +473,8 @@ func UserPrompt(findings []model.Finding, repos []model.RepoSnapshot) string {
 		detail := f.Detail
 		if f.PromptDetail != nil {
 			detail = *f.PromptDetail
+		} else if hasOpenSecret(byName[f.Repo]) {
+			detail = withheld
 		}
 		items[i] = pyfmt.Object{
 			{Key: "id", Value: f.ID()},
