@@ -223,6 +223,11 @@ in the same week**: the two must agree, and the tests mirror factory's
 - **One low finding per repository** naming each rule id and its reason in
   factory's words, the first ten, then "and N more". The title lists the
   distinct rule ids.
+- **DeepSeek sees only the rule ids and their counts.** The reasons name
+  workflow files, jobs, Terraform paths and module sources, so the finding
+  carries a `PromptDetail` the prompt sends instead; the email keeps the
+  full detail. A module source is quoted without its userinfo or query
+  string, either of which can hold a token.
 - **Ported:** `makefile-targets`, `makefile-default`, `pre-commit-hooks`,
   `pre-commit-pin`, `renovate-extends` (a root `renovate.json` that parses;
   `renovate.config_error` covers one that doesn't), `commitlint`,

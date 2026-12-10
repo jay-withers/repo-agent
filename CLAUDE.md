@@ -108,7 +108,8 @@ make url       # says there's none: it's a job with no ingress
 - Suggestions are never totalled, never in the subject line, and **never
   written to state**.
 - Never send file paths of an alert, or workflow contents, to DeepSeek. It is
-  China-hosted and may train on inputs. Use `deepseek-flash`, not the
+  China-hosted and may train on inputs. A finding whose detail names files
+  sets `PromptDetail`, which the prompt sends instead (`standard.drift`). Use `deepseek-flash`, not the
   `deepseek-chat` alias.
 
 ### GitHub API ([GitHub API](docs/design.md#github-api))

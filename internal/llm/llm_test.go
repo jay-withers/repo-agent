@@ -245,3 +245,12 @@ func TestTheSystemPromptNamesTheStandardRulesAsAlreadyChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestThePromptGetsAFindingsPromptDetailInsteadOfItsDetail(t *testing.T) {
+	f := model.Finding{Repo: "o/a", Check: "standard.drift", Severity: "low", Title: "t",
+		Detail: "tf-module-pin: terraform/main.tf:6: module source x", PromptDetail: model.Ptr("tf-module-pin (1)")}
+	prompt := UserPrompt([]model.Finding{f}, nil)
+	if strings.Contains(prompt, "terraform/main.tf") || !strings.Contains(prompt, `"detail":"tf-module-pin (1)"`) {
+		t.Errorf("prompt: %s", prompt)
+	}
+}

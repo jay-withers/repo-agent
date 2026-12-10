@@ -205,6 +205,8 @@ type Finding struct {
 	Title       string
 	Detail      string
 	EvidenceURL string
+	// Sent to the triage model in place of Detail where Detail names files.
+	PromptDetail *string
 	// Days since the underlying fact became true, where there is a timestamp.
 	AgeDays *int
 

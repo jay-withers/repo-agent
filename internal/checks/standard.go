@@ -80,11 +80,16 @@ func StandardDrift(s model.RepoSnapshot) []model.Finding {
 	if len(found) == 0 {
 		return nil
 	}
-	var rules, named []string
+	var rules, named, counted []string
+	count := map[string]int{}
 	for _, d := range found {
-		if !slices.Contains(rules, d.rule) {
+		if count[d.rule] == 0 {
 			rules = append(rules, d.rule)
 		}
+		count[d.rule]++
+	}
+	for _, r := range rules {
+		counted = append(counted, fmt.Sprintf("%s (%d)", r, count[r]))
 	}
 	for _, d := range found[:min(maxNamed, len(found))] {
 		named = append(named, d.rule+": "+d.reason)
@@ -93,11 +98,14 @@ func StandardDrift(s model.RepoSnapshot) []model.Finding {
 	if n := len(found) - maxNamed; n > 0 {
 		more = fmt.Sprintf("; and %d more", n)
 	}
-	return finding(s, "standard.drift", "low",
+	f := finding(s, "standard.drift", "low",
 		fmt.Sprintf("%d repo-standard rule break(s): %s", len(found), strings.Join(rules, ", ")),
 		strings.Join(named, "; ")+more+". factory's `make standard-check` lists every one, "+
 			"and its docs/repo-standard.md says what each rule asks for.",
 		s.URL, nil)
+	// The detail names files, jobs and module sources, which never go to DeepSeek.
+	f[0].PromptDetail = model.Ptr(strings.Join(counted, ", ") + ". factory's `make standard-check` lists them.")
+	return f
 }
 
 // standardDrift is factory's check_repo, for the rules ported, in its order.
@@ -348,6 +356,23 @@ func moduleSourceProblem(source, restOfLine string) string {
 	return ""
 }
 
+// quotedSource drops a source's userinfo and query, which can carry credentials,
+// before it is quoted in an email.
+func quotedSource(source string) string {
+	source, _, _ = strings.Cut(source, "?")
+	scheme, rest, found := strings.Cut(source, "://")
+	if !found {
+		scheme, rest = "", source
+	} else {
+		scheme += "://"
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		rest = rest[at+1:]
+	}
+	return scheme + rest
+}
+
 // bracedFrom is the body of the block whose `{` ends just before start.
 func bracedFrom(text string, start int) string {
 	depth := 1
@@ -401,7 +426,7 @@ func checkModulePins(files []model.File) []drift {
 				continue
 			}
 			if problem := moduleSourceProblem(source, body[s[4]:s[5]]); problem != "" {
-				here = append(here, at{lineOf(text, start+s[2]), fmt.Sprintf("module source %s %s", source, problem)})
+				here = append(here, at{lineOf(text, start+s[2]), fmt.Sprintf("module source %s %s", quotedSource(source), problem)})
 			}
 			if strings.HasPrefix(source, "git::") {
 				if v := moduleVersionRe.FindStringIndex(body); v != nil {

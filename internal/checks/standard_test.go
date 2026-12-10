@@ -453,3 +453,30 @@ func TestStandardRepeatedJobKeepsItsPlaceAndAnUnclosedModuleIsReadToTheEnd(t *te
 		t.Errorf("got %v", found)
 	}
 }
+
+func TestStandardDriftSendsTheModelOnlyRuleIDsAndCounts(t *testing.T) {
+	s := tfRepo(model.File{Path: "terraform/main.tf", Text: tfModule("source = \"Azure/naming/azurerm\"")})
+	s.Workflows = []model.Workflow{{Name: "ci-secret-name.yml", Text: strings.Replace(stdCI, "    timeout-minutes: 5\n", "", 1)}}
+	f := StandardDrift(s)[0]
+	if f.PromptDetail == nil || *f.PromptDetail != "workflow-timeout (1), tf-module-pin (1). factory's `make standard-check` lists them." {
+		t.Errorf("prompt detail %v", f.PromptDetail)
+	}
+	if !strings.Contains(f.Detail, "terraform/main.tf:6") {
+		t.Error("the email keeps the full detail")
+	}
+}
+
+func TestStandardModuleSourceIsQuotedWithoutCredentialsOrQuery(t *testing.T) {
+	cases := map[string]string{
+		"git::https://user:tok@gitlab.com/o/r.git?ref=v1": "git::https://gitlab.com/o/r.git",
+		"https://tok@example.com/m.zip?sig=abc":           "https://example.com/m.zip",
+		"git@github.com:o/r.git?ref=v1":                   "github.com:o/r.git",
+		"Azure/naming/azurerm":                            "Azure/naming/azurerm",
+	}
+	for source, want := range cases {
+		found := standardDrift(tfRepo(model.File{Path: "terraform/main.tf", Text: tfModule("source = \"" + source + "\"")}))
+		if len(found) != 1 || !strings.Contains(found[0].reason, "module source "+want+" is not") {
+			t.Errorf("%s: %v", source, found)
+		}
+	}
+}

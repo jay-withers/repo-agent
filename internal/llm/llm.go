@@ -457,13 +457,17 @@ func UserPrompt(findings []model.Finding, repos []model.RepoSnapshot) string {
 	}
 	items := make([]any, len(findings))
 	for i, f := range findings {
+		detail := f.Detail
+		if f.PromptDetail != nil {
+			detail = *f.PromptDetail
+		}
 		items[i] = pyfmt.Object{
 			{Key: "id", Value: f.ID()},
 			{Key: "repo", Value: f.Repo},
 			{Key: "check", Value: f.Check},
 			{Key: "severity", Value: f.Severity},
 			{Key: "title", Value: f.Title},
-			{Key: "detail", Value: f.Detail},
+			{Key: "detail", Value: detail},
 			{Key: "age_days", Value: f.AgeDays},
 		}
 	}
