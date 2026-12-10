@@ -199,6 +199,8 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		}
 		repos[i] = merged
 	}
+	// Left: if either source repository is unread, other repositories' findings
+	// that compare against it read as resolved for that run.
 	attachSharedWorkflows(repos, settings.Get().SharedWorkflowsRepo)
 	attachCanonicalCommitlint(repos, settings.Get().TemplateRepo)
 	return repos, ignored, nil

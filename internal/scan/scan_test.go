@@ -461,7 +461,7 @@ func checkUnread(t *testing.T, result model.ScanResult, saved []byte, unread []s
 
 func TestOneFailedBatchOrNullAliasCostsOnlyItsOwnRepositories(t *testing.T) {
 	for name, tc := range map[string]struct {
-		break_ func(*fixture)
+		breakIt func(*fixture)
 		unread []string
 	}{
 		// Batches are alpha, beta, gamma and then delta, epsilon.
@@ -474,7 +474,7 @@ func TestOneFailedBatchOrNullAliasCostsOnlyItsOwnRepositories(t *testing.T) {
 			fx := loadFixture(t, "full")
 			fx.PriorState = priorState(t, tc.unread, "hygiene.no_readme")
 			store := setupScenario(t, fx)
-			tc.break_(&fx)
+			tc.breakIt(&fx)
 			got := &captured{}
 			result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true)
 			if err != nil {
