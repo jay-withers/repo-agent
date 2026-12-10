@@ -281,7 +281,9 @@ repository as having no Renovate config, README or CI. An unread repository
 gets only the checks that need nothing from the query (`checks.withoutDetail`,
 an allow-list, so a new check is silent there until added), its other findings
 stay in state rather than reading as resolved, the model is not told about its
-files, and the digest names it. If every batch fails the digest still goes out,
+files, and the digest names it and says its releases are not listed. An unread
+shared-workflows or template repository likewise keeps every repository's
+`workflows.outdated_shared_workflows` or `standard.drift` finding. If every batch fails the digest still goes out,
 naming every repository.
 
 **GitHub App auth is hand-rolled on golang-jwt (v5).** Sign an RS256 JWT

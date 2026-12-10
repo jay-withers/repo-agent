@@ -45,7 +45,7 @@ func TestReconcile(t *testing.T) {
 			"orphan00000": {Reason: "nothing found"},
 		},
 	}
-	r := Reconcile(prior, []model.Finding{kept, fresh, held, expired}, nil, day)
+	r := Reconcile(prior, []model.Finding{kept, fresh, held, expired}, func(KnownFinding) bool { return false }, day)
 	if len(r.Findings) != 3 || len(r.Suppressed) != 1 || r.Suppressed[0].Check != "held" {
 		t.Fatalf("reported %v, held %v", r.Findings, r.Suppressed)
 	}

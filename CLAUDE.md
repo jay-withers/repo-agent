@@ -88,7 +88,8 @@ make url       # says there's none: it's a job with no ingress
   `Branches`, `RenovatePREver`, `MergedPRs`, `RequiredChecks`, `RunsOnMain`,
   `SharedWorkflows` (pointers). In `RequiredChecks`, a pointer to an empty slice is a claim, not an unknown.
 - **A repository the detail query did not answer for is `DetailUnread`**, not
-  empty: only `checks.withoutDetail` runs on it and its findings stay in state.
+  empty: only `checks.withoutDetail` runs on it and its findings stay in state,
+  as do findings compared against it (`scan.unknowable`).
 - Repos with a topic in `ignore_topics` (`no-scan,tutorial`) are skipped but
   named in the digest.
 - The `deploy-failed` / `build-failed` / `terraform-pending` / `deploy-pending` **label names

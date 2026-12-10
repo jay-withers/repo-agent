@@ -43,13 +43,7 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	found := findings(repos)
 
 	prior := state.Load()
-	unread := map[string]bool{}
-	for _, r := range repos {
-		if r.DetailUnread {
-			unread[r.FullName] = true
-		}
-	}
-	reconciled := state.Reconcile(prior, found, unread, model.Now())
+	reconciled := state.Reconcile(prior, found, unknowable(repos), model.Now())
 	log.Info(fmt.Sprintf("%d finding(s): %d new, %d resolved, %d suppressed",
 		len(reconciled.Findings), len(reconciled.New()), len(reconciled.Resolved), len(reconciled.Suppressed)))
 
@@ -199,11 +193,27 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		}
 		repos[i] = merged
 	}
-	// Left: if either source repository is unread, other repositories' findings
-	// that compare against it read as resolved for that run.
 	attachSharedWorkflows(repos, settings.Get().SharedWorkflowsRepo)
 	attachCanonicalCommitlint(repos, settings.Get().TemplateRepo)
 	return repos, ignored, nil
+}
+
+// unknowable says which remembered findings this run could not have found again:
+// an unread repository's, and those compared against an unread repository.
+func unknowable(repos []model.RepoSnapshot) func(state.KnownFinding) bool {
+	unread := map[string]bool{}
+	for _, r := range repos {
+		if r.DetailUnread {
+			unread[strings.ToLower(r.FullName)] = true
+		}
+	}
+	comparedWith := map[string]string{
+		"workflows.outdated_shared_workflows": settings.Get().SharedWorkflowsRepo,
+		"standard.drift":                      settings.Get().TemplateRepo,
+	}
+	return func(k state.KnownFinding) bool {
+		return unread[strings.ToLower(k.Repo)] || unread[strings.ToLower(comparedWith[k.Check])]
+	}
 }
 
 // attachSharedWorkflows gives every snapshot the shared workflows' highest

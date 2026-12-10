@@ -204,8 +204,8 @@ func (r Reconciled) New() []model.Finding {
 }
 
 // Reconcile is pure. Suppressed findings are still found, so not resolved.
-// A finding missing from an unread repository is unknown, so it is carried over.
-func Reconcile(prior State, findings []model.Finding, unread map[string]bool, now time.Time) Reconciled {
+// A missing finding the run could not have found (unknown) is carried over.
+func Reconcile(prior State, findings []model.Finding, unknown func(KnownFinding) bool, now time.Time) Reconciled {
 	stamp := now.UTC().Format("2006-01-02")
 	var reported, held []model.Finding
 	carried := map[string]KnownFinding{}
@@ -229,7 +229,7 @@ func Reconcile(prior State, findings []model.Finding, unread map[string]bool, no
 		if _, still := carried[id]; still {
 			continue
 		}
-		if known := prior.Findings[id]; unread[known.Repo] {
+		if known := prior.Findings[id]; unknown(known) {
 			carried[id] = known
 		} else {
 			resolved = append(resolved, known)

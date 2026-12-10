@@ -1,6 +1,6 @@
 Scanned 2 repositories.
 
-Could not read jay-withers/solo: file, branch and pull request checks were skipped, and earlier findings are kept.
+Could not read jay-withers/solo: file, branch and pull request checks were skipped, releases are not listed, and earlier findings are kept.
 
 No findings.
 

@@ -88,7 +88,7 @@ func unreadNotice(r model.ScanResult) string {
 		return ""
 	}
 	return "Could not read " + strings.Join(names, ", ") + ": file, branch and pull request " +
-		"checks were skipped, and earlier findings are kept."
+		"checks were skipped, releases are not listed, and earlier findings are kept."
 }
 
 func andMore(x model.Shipped) string {

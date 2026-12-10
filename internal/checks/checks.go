@@ -59,8 +59,11 @@ var All = []Check{
 var withoutDetail = []Check{
 	DeployFailed,
 	BuildFailed,
+	ConfigError,
+	DashboardProblems,
 	TerraformPending,
 	DeployPending,
+	PendingApproval,
 	FreezeInPlace,
 	Unmanaged,
 	OpenCodeScanningAlerts,

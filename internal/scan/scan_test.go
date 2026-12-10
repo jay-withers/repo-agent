@@ -447,6 +447,9 @@ func checkUnread(t *testing.T, result model.ScanResult, saved []byte, unread []s
 		}
 	}
 	text, html := digest.Text(result), digest.HTML(result)
+	if !strings.Contains(text, "releases are not listed") || !strings.Contains(html, "releases are not listed") {
+		t.Error("the digest does not say their releases are missing")
+	}
 	for _, repo := range unread {
 		line := func(body string) bool {
 			_, rest, found := strings.Cut(body, "Could not read ")
@@ -523,4 +526,46 @@ func TestWhenEveryDetailQueryFailsNothingFalseIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkUnread(t, result, store.saved, unread, "hygiene.no_readme")
+}
+
+// A repository added without a canned detail reply comes back as a null alias.
+func TestAnUnreadSourceRepositoryDoesNotResolveTheFindingsComparedAgainstIt(t *testing.T) {
+	for name, tc := range map[string]struct{ source, check string }{
+		"shared workflows": {workflowsRepo, "workflows.outdated_shared_workflows"},
+		"template":         {templateRepo, "standard.drift"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := loadFixture(t, "full")
+			// epsilon is read, and has neither finding without the source to compare with.
+			readRepo := []string{"jay-withers/epsilon"}
+			fx.PriorState = priorState(t, readRepo, tc.check)
+			prior, err := state.FromJSON(fx.PriorState)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone := model.Finding{Repo: readRepo[0], Check: "hygiene.stale"}
+			prior.Findings[gone.ID()] = state.KnownFinding{FirstSeen: "2026-10-01", Repo: gone.Repo, Check: gone.Check, Title: "gone"}
+			fx.PriorState = json.RawMessage(prior.ToJSON())
+			store := setupScenario(t, fx)
+			fx.Repos = append(fx.Repos, json.RawMessage(tc.source))
+			result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Resolved) != 1 || result.Resolved[0].Title != "gone" {
+				t.Errorf("only the unrelated finding is resolved: %+v", result.Resolved)
+			}
+			after, err := state.FromJSON(store.saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := model.Finding{Repo: readRepo[0], Check: tc.check}.ID()
+			if _, ok := after.Findings[id]; !ok {
+				t.Error("lost from state")
+			}
+			if _, ok := after.Suppressed[id]; !ok {
+				t.Error("lost its suppression")
+			}
+		})
+	}
 }
