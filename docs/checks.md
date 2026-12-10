@@ -211,14 +211,14 @@ say "at least" when the page does not hold every branch.
 
 ## Drift from the repo standard
 
-**`standard.drift` is a port of part of factory's `scripts/standard-check.py`,
+**`standard.drift` is a port of part of factory's `scripts/standard-check.py`, <!-- docs-check: ignore -->
 and factory's script is the source of truth.** It checks every clone against
-factory's `docs/repo-standard.md`; repo-agent carries the rules it can answer
+factory's `docs/repo-standard.md`; repo-agent carries the rules it can answer <!-- docs-check: ignore -->
 from the files the detail query reads, so drift shows up in Monday's digest
-without anyone running `make standard-check`. **Change a ported rule, its
+without anyone running `make standard-check`. **Change a ported rule, its <!-- docs-check: ignore -->
 wording, `SKIP` or `EXCEPTIONS` there, and change `internal/checks/standard.go`
 in the same week**: the two must agree, and the tests mirror factory's
-`scripts/tests/test_standard_check.py` case for case.
+`scripts/tests/test_standard_check.py` case for case. <!-- docs-check: ignore -->
 
 - **One low finding per repository** naming each rule id and its reason in
   factory's words, the first ten, then "and N more". The title lists the

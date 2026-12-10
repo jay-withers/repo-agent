@@ -93,7 +93,7 @@ make url       # says there's none: it's a job with no ingress
   ([delivery](docs/checks.md#delivery-what-the-shared-workflows-are-waiting-on)).
 - Lock files, workflows and `standard.drift`'s files are read whole
   (`blobText(..., false)`). Only prompt-bound files are capped.
-- **`standard.drift` ports part of factory's `scripts/standard-check.py`**,
+- **`standard.drift` ports part of factory's `scripts/standard-check.py`**, <!-- docs-check: ignore -->
   which stays the source of truth: change a ported rule, its wording or the
   skip/exception tables in both
   ([drift](docs/checks.md#drift-from-the-repo-standard)).
