@@ -18,7 +18,7 @@ It was Python until November 2026, and was ported with no visible change
 ([Go port](docs/design.md#the-go-port)).
 
 **Status: working.** It authenticates, lists every repository, fetches detail
-for each with one batched GraphQL query, runs deterministic checks, asks
+for them with batched GraphQL queries, runs deterministic checks, asks
 DeepSeek to triage the results, and emails a digest.
 
 ## Commands
@@ -87,6 +87,8 @@ make url       # says there's none: it's a job with no ingress
   `SecretAlerts`, `DependabotAlerts`, `ActionsSecrets`, `OpenIssues`,
   `Branches`, `RenovatePREver`, `MergedPRs`, `RequiredChecks`, `RunsOnMain`,
   `SharedWorkflows` (pointers). In `RequiredChecks`, a pointer to an empty slice is a claim, not an unknown.
+- **A repository the detail query did not answer for is `DetailUnread`**, not
+  empty: only `checks.withoutDetail` runs on it and its findings stay in state.
 - Repos with a topic in `ignore_topics` (`no-scan,tutorial`) are skipped but
   named in the digest.
 - The `deploy-failed` / `build-failed` / `terraform-pending` / `deploy-pending` **label names
@@ -122,7 +124,8 @@ make url       # says there's none: it's a job with no ingress
 
 - **No search API, ever.** Its secondary limit answers 403, which
   `internal/fetch` retries.
-- The detail query batches ten repos, with names passed as **variables**.
+- The detail query batches three repos (more times out), with names passed as
+  **variables**.
   Adding `branchProtectionRules` or `vulnerabilityAlerts` means widening the
   App first, or the whole batch fails. Alerts are read over REST instead.
 - App auth is a hand-rolled RS256 JWT on golang-jwt (v5). All App

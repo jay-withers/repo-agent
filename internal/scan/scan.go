@@ -43,7 +43,13 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	found := findings(repos)
 
 	prior := state.Load()
-	reconciled := state.Reconcile(prior, found, model.Now())
+	unread := map[string]bool{}
+	for _, r := range repos {
+		if r.DetailUnread {
+			unread[r.FullName] = true
+		}
+	}
+	reconciled := state.Reconcile(prior, found, unread, model.Now())
 	log.Info(fmt.Sprintf("%d finding(s): %d new, %d resolved, %d suppressed",
 		len(reconciled.Findings), len(reconciled.New()), len(reconciled.Resolved), len(reconciled.Suppressed)))
 
@@ -173,14 +179,11 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		}
 	}
 
-	details, err := github.RepoDetails(client, wanted)
-	if err != nil {
-		log.Warn(fmt.Sprintf("detail query failed, continuing without it: %s", err))
-		return repos, ignored, nil
-	}
+	details := github.RepoDetails(client, wanted)
 	declared := github.Catalogue(client)
 	for i, r := range repos {
 		merged := github.MergeDetail(r, details[r.FullName])
+		merged.DetailUnread = !r.Archived && details[r.FullName] == nil
 		if declared != nil {
 			entry, ok := declared[r.Name]
 			merged.InCatalogue = model.Ptr(ok)

@@ -45,7 +45,8 @@ That is exactly the "configured but not working" gap this agent exists for.
   CodeQL has never run, any failure) stays silent; `()` is CodeQL having run and
   found nothing. A repository without CodeQL is not reported as clean.
 - **Fetched independently of the detail query**, so a GraphQL failure does not
-  cost the alerts, nor the reverse.
+  cost the alerts, nor the reverse
+  ([unread repositories](design.md#github-api)).
 - **One finding per repository**, graded by the worst alert, naming rule ids and
   counts and **never file paths** — findings go to DeepSeek, and the location of
   an unfixed vulnerability is the part to keep out of that prompt.
@@ -232,7 +233,7 @@ measured from `updatedAt`, not creation.
 
 `Branches` is a **tri-state**, like `InCatalogue`. nil (the detail query did
 not answer) stays silent. The page holds 50 refs, because GraphQL scores
-*potential* nodes across the ten-repository batch. `branch_total` lets the check
+*potential* nodes across the three-repository batch. `branch_total` lets the check
 say "at least" when the page does not hold every branch.
 
 ## Drift from the repo standard

@@ -30,9 +30,9 @@ const MaxFileChars = 8000
 // ReleasePage is the newest releases read per repository.
 const ReleasePage = 10
 
-// DetailBatchSize is repositories per GraphQL request: GraphQL scores the whole
-// document's potential node count, so batching every repository at once fails.
-const DetailBatchSize = 10
+// DetailBatchSize is repositories per GraphQL request. GitHub answers 502 to a
+// query still running after about ten seconds, which five repositories can exceed.
+const DetailBatchSize = 3
 
 // RenovateConfigPaths in Renovate's own precedence.
 var RenovateConfigPaths = []string{
@@ -134,7 +134,7 @@ const repoFragment = `
     }
     # One page of branches for ` + "`hygiene.stale_branches`" + `. Fifty rather than a
     # hundred because GraphQL scores the *potential* node count — 50 refs, each
-    # with an open-PR count, across a ten-repository batch is comfortably
+    # with an open-PR count, across a three-repository batch is comfortably
     # inside the limit; ` + "`totalCount`" + ` lets the check say "at least" when it is
     # not the whole list.
     branches: refs(refPrefix: "refs/heads/", first: 50) {
@@ -189,22 +189,16 @@ func DetailQuery(batch []string) (string, map[string]any) {
 	return query, variables
 }
 
-// RepoDetails omits a repository whose alias comes back null rather than
-// failing the run over it.
-func RepoDetails(client *http.Client, fullNames []string) (map[string]map[string]any, error) {
+// RepoDetails omits what it could not read, a failed batch or a null alias,
+// so that costs those repositories their detail and never the run.
+func RepoDetails(client *http.Client, fullNames []string) map[string]map[string]any {
 	details := map[string]map[string]any{}
-	for start := 0; start < len(fullNames); start += DetailBatchSize {
-		batch := fullNames[start:min(start+DetailBatchSize, len(fullNames))]
-		query, variables := DetailQuery(batch)
-		headers, err := AuthHeaders(client)
+	for batch := range slices.Chunk(fullNames, DetailBatchSize) {
+		data, err := detailBatch(client, batch)
 		if err != nil {
-			return nil, err
+			clientLog.Warn(fmt.Sprintf("detail query failed for %s: %s", strings.Join(batch, ", "), err))
+			continue
 		}
-		raw, err := fetch.GraphQL(client, settings.Get().GitHubGraphQLURL, query, variables, headers)
-		if err != nil {
-			return nil, err
-		}
-		data := jv.Obj(raw)
 		for i, fullName := range batch {
 			if node := jv.Obj(data[fmt.Sprintf("r%d", i)]); len(node) > 0 {
 				details[fullName] = node
@@ -214,7 +208,17 @@ func RepoDetails(client *http.Client, fullNames []string) (map[string]map[string
 		}
 	}
 	clientLog.Info(fmt.Sprintf("fetched detail for %d repositories", len(details)))
-	return details, nil
+	return details
+}
+
+func detailBatch(client *http.Client, batch []string) (map[string]any, error) {
+	query, variables := DetailQuery(batch)
+	headers, err := AuthHeaders(client)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := fetch.GraphQL(client, settings.Get().GitHubGraphQLURL, query, variables, headers)
+	return jv.Obj(raw), err
 }
 
 // The App permissions GitHub calls "Code scanning alerts", "Issues", "Actions",

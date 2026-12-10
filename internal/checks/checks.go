@@ -54,13 +54,35 @@ var All = []Check{
 	StandardDrift,
 }
 
+// withoutDetail is the checks that read nothing from the detail query, the only
+// ones that can be trusted on a repository it did not answer for.
+var withoutDetail = []Check{
+	DeployFailed,
+	BuildFailed,
+	TerraformPending,
+	DeployPending,
+	FreezeInPlace,
+	Unmanaged,
+	OpenCodeScanningAlerts,
+	OpenSecretScanningAlerts,
+	OpenDependabotAlerts,
+	OldSecrets,
+	NoLicense,
+	NoDescription,
+	Stale,
+}
+
 // RunAll skips archived repositories: every finding would be true and unactionable.
 func RunAll(s model.RepoSnapshot) []model.Finding {
 	if s.Archived {
 		return nil
 	}
+	run := All
+	if s.DetailUnread {
+		run = withoutDetail
+	}
 	var out []model.Finding
-	for _, check := range All {
+	for _, check := range run {
 		out = append(out, check(s)...)
 	}
 	return out

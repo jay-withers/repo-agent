@@ -157,7 +157,10 @@ type RepoSnapshot struct {
 	URL           string
 	Private       bool
 
-	// From the GraphQL detail query; absent when it failed.
+	// The detail query did not answer for this repository, so the fields below
+	// from it are unread, not absent.
+	DetailUnread bool
+	// From the GraphQL detail query.
 	RenovateConfig     *string
 	RenovateConfigPath *string
 	Readme             *string
