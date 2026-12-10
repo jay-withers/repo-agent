@@ -235,3 +235,13 @@ func TestPromptClipsFilesAndSendsNoWorkflowText(t *testing.T) {
 		t.Error("a finding with no snapshot sends no context")
 	}
 }
+
+func TestTheSystemPromptNamesTheStandardRulesAsAlreadyChecked(t *testing.T) {
+	_, rule7, _ := strings.Cut(SystemPrompt, "7. ")
+	rule7, _, _ = strings.Cut(rule7, "8. ")
+	for _, want := range []string{"Makefile targets", "pre-commit hooks", "commitlint", "job timeouts", "concurrency", "Terraform module pins"} {
+		if !strings.Contains(rule7, want) {
+			t.Errorf("rule 7 doesn't name %s", want)
+		}
+	}
+}
