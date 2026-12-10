@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,6 +20,9 @@ var clientLog = logging.Named("repoagent.github.client")
 
 // PageSize is GitHub's maximum, so listing the estate is one request.
 const PageSize = 100
+
+// alertPages caps how far one repository's alerts are followed.
+const alertPages = 10
 
 // MaxFileChars caps what one repository contributes to the triage prompt.
 const MaxFileChars = 8000
@@ -228,39 +232,81 @@ const (
 // page says where each repository's page is; items finds the list in the reply.
 func perRepo(client *http.Client, fullNames []string, permission, logMissing, logFailed string,
 	page func(fullName string) (string, fetch.Params), items func(raw any) ([]any, bool)) (map[string][]any, error) {
+	out, _, err := perRepoPages(client, fullNames, permission, logMissing, logFailed, page, items, 1)
+	return out, err
+}
+
+// perRepoPages is perRepo following up to maxPages "next" links. more names the
+// repositories with some left unread, at the cap or after a later page failed.
+func perRepoPages(client *http.Client, fullNames []string, permission, logMissing, logFailed string,
+	page func(fullName string) (string, fetch.Params), items func(raw any) ([]any, bool),
+	maxPages int) (out map[string][]any, more map[string]bool, err error) {
+	out, more = map[string][]any{}, map[string]bool{}
 	ok, err := Permitted(client, permission)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !ok {
 		clientLog.Info(logMissing)
-		return map[string][]any{}, nil
+		return out, more, nil
 	}
-	out := map[string][]any{}
 	for _, fullName := range fullNames {
-		headers, err := AuthHeaders(client)
-		if err != nil {
-			return nil, err
-		}
 		path, params := page(fullName)
-		raw, err := fetch.GetJSON(client, fmt.Sprintf("%s/repos/%s/%s", settings.Get().GitHubAPIURL, fullName, path), headers, params)
-		if err != nil {
-			// Info: a 404 from a repository that never ran a scanner is normal.
-			clientLog.Info(fmt.Sprintf(logFailed, fullName, err))
-			out[fullName] = nil
-			continue
+		target := fmt.Sprintf("%s/repos/%s/%s", settings.Get().GitHubAPIURL, fullName, path)
+		var all []any
+		query := params
+		for n := 1; ; n++ {
+			headers, err := AuthHeaders(client)
+			if err != nil {
+				return nil, nil, err
+			}
+			raw, next, err := fetch.GetPage(client, target, headers, query)
+			if err != nil {
+				// Info: a 404 from a repository that never ran a scanner is normal.
+				clientLog.Info(fmt.Sprintf(logFailed, fullName, err))
+			}
+			// A failed read is a nil raw, which is no list.
+			list, isList := items(raw)
+			if !isList {
+				// After the first page, what was read is partial rather than unknown.
+				more[fullName] = all != nil
+				break
+			}
+			if all == nil {
+				all = []any{}
+			}
+			all = append(all, list...)
+			if next == "" {
+				break
+			}
+			var found bool
+			if query, found = nextParams(params, next); !found || n == maxPages {
+				more[fullName] = true
+				break
+			}
 		}
-		list, isList := items(raw)
-		if !isList {
-			out[fullName] = nil
-			continue
-		}
-		if list == nil {
-			list = []any{}
-		}
-		out[fullName] = list
+		out[fullName] = all
 	}
-	return out, nil
+	return out, more, nil
+}
+
+// nextParams is params plus whatever else the next link carries, its cursor. The
+// link itself is not followed, so the token only goes to the API and
+// hide_secret cannot be dropped. false when the link adds nothing.
+func nextParams(params fetch.Params, link string) (fetch.Params, bool) {
+	u, err := url.Parse(link)
+	if err != nil {
+		return nil, false
+	}
+	query := u.Query()
+	for _, p := range params {
+		query.Del(p[0])
+	}
+	out := slices.Clone(params)
+	for _, key := range slices.Sorted(maps.Keys(query)) {
+		out = append(out, [2]string{key, query.Get(key)})
+	}
+	return out, len(query) > 0
 }
 
 func openPage(path string, extra ...[2]string) func(string) (string, fetch.Params) {
@@ -296,21 +342,21 @@ func OpenIssues(client *http.Client, fullNames []string) (map[string][]any, erro
 		"issues unavailable for %s: %s", openPage("issues"), asList)
 }
 
-// SecretScanningAlerts is one page of open alerts per repository. hide_secret
+// SecretScanningAlerts is each repository's open alerts. hide_secret
 // keeps the secrets themselves out of the reply.
-func SecretScanningAlerts(client *http.Client, fullNames []string) (map[string][]any, error) {
-	return perRepo(client, fullNames, SecretScanningPermission,
+func SecretScanningAlerts(client *http.Client, fullNames []string) (map[string][]any, map[string]bool, error) {
+	return perRepoPages(client, fullNames, SecretScanningPermission,
 		"App lacks the secret_scanning_alerts permission; not reading secret scanning alerts",
-		"no secret scanning alerts for %s: %s",
-		openPage("secret-scanning/alerts", [2]string{"hide_secret", "true"}), asList)
+		"could not read secret scanning alerts for %s: %s",
+		openPage("secret-scanning/alerts", [2]string{"hide_secret", "true"}), asList, alertPages)
 }
 
-// DependabotAlerts is one page of open alerts per repository. The endpoint
-// pages by cursor and rejects `page`.
-func DependabotAlerts(client *http.Client, fullNames []string) (map[string][]any, error) {
-	return perRepo(client, fullNames, DependabotPermission,
+// DependabotAlerts is each repository's open alerts. The endpoint pages by
+// cursor and rejects `page`.
+func DependabotAlerts(client *http.Client, fullNames []string) (map[string][]any, map[string]bool, error) {
+	return perRepoPages(client, fullNames, DependabotPermission,
 		"App lacks the vulnerability_alerts permission; not reading Dependabot alerts",
-		"no Dependabot alerts for %s: %s", openPage("dependabot/alerts"), asList)
+		"could not read Dependabot alerts for %s: %s", openPage("dependabot/alerts"), asList, alertPages)
 }
 
 // ActionsSecrets is each repository's Actions secrets, names and dates only.

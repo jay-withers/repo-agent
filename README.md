@@ -189,7 +189,9 @@ which is China-hosted and whose terms permit training on inputs. Only
 repositories that actually have a finding are described in the prompt, and each
 file is clipped hard before it goes — a cost control and a privacy one. For
 secret scanning, Dependabot and secret age findings only counts and severities
-are sent: no secret types, secret names, packages or advisory ids.
+are sent: no secret types, secret names, packages or advisory ids. A repository
+with an open secret scanning alert sends no file contents or finding details,
+since the secret may be in them.
 
 **No search API, ever.** GitHub's search endpoints have a far tighter secondary
 rate limit than the core API, and they signal it with **403, not 429**. Four

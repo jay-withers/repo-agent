@@ -113,6 +113,13 @@ func TestAFullPageOfAlertsSaysAtLeastAndNamesTheWorstFive(t *testing.T) {
 	}
 	deps[99].Severity = "critical"
 	s.DependabotAlerts, s.SecretAlerts = &deps, &secrets
+	if got := one(t, OpenDependabotAlerts(s)); got.Title != "100 open Dependabot alert(s)" {
+		t.Errorf("everything was read: %q", got.Title)
+	}
+	if got := one(t, OpenSecretScanningAlerts(s)); got.Title != "100 open secret scanning alert(s)" {
+		t.Errorf("everything was read: %q", got.Title)
+	}
+	s.DependabotAlertsMore, s.SecretAlertsMore = true, true
 	f := one(t, OpenDependabotAlerts(s))
 	if f.Title != "at least 100 open Dependabot alert(s)" || !strings.Contains(f.Detail, "`p99` G, `p00` G") ||
 		!strings.Contains(f.Detail, "and 95 more") {

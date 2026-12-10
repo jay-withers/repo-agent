@@ -116,6 +116,7 @@ make url       # says there's none: it's a job with no ingress
   DeepSeek or into a title**: they are `Detail` only
   ([alerts](docs/checks.md#security-alerts-and-secret-age)). A secret scanning
   alert is parsed as type and date alone, requested with `hide_secret=true`.
+  A repository with one open sends no file contents or finding details.
 
 ### GitHub API ([GitHub API](docs/design.md#github-api))
 

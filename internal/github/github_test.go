@@ -7,8 +7,10 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -426,10 +428,13 @@ func TestSecurityReadsAskNothingWithoutThePermission(t *testing.T) {
 	setup(t)
 	f := &fake{routes: tokenRoutes(map[string]any{"metadata": "read", "security_events": "read", "actions": "read"}, "2099-01-01T00:00:00Z")}
 	client := &http.Client{Transport: f}
-	for _, read := range []func(*http.Client, []string) (map[string][]any, error){SecretScanningAlerts, DependabotAlerts, ActionsSecrets} {
-		if got, err := read(client, []string{"o/a"}); err != nil || len(got) != 0 {
+	for _, read := range []func(*http.Client, []string) (map[string][]any, map[string]bool, error){SecretScanningAlerts, DependabotAlerts} {
+		if got, _, err := read(client, []string{"o/a"}); err != nil || len(got) != 0 {
 			t.Errorf("got %v %v", got, err)
 		}
+	}
+	if got, err := ActionsSecrets(client, []string{"o/a"}); err != nil || len(got) != 0 {
+		t.Errorf("got %v %v", got, err)
 	}
 	for _, c := range f.calls {
 		if strings.Contains(c, "/repos/") {
@@ -458,7 +463,7 @@ func TestSecurityReadsAskForOpenAlertsAndNeverForTheSecretItself(t *testing.T) {
 	}})
 	client := &http.Client{Transport: &fake{routes: routes}}
 
-	secrets, err := SecretScanningAlerts(client, []string{"o/a", "o/off"})
+	secrets, _, err := SecretScanningAlerts(client, []string{"o/a", "o/off"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +478,7 @@ func TestSecurityReadsAskForOpenAlertsAndNeverForTheSecretItself(t *testing.T) {
 		t.Error("unreadable is unknown")
 	}
 
-	deps, err := DependabotAlerts(client, []string{"o/a"})
+	deps, _, err := DependabotAlerts(client, []string{"o/a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,5 +501,68 @@ func TestSecurityReadsAskForOpenAlertsAndNeverForTheSecretItself(t *testing.T) {
 	}
 	if queries["secrets"] != "per_page=100" || ParseActionsSecrets(actions["o/off"]) != nil || ParseDependabotAlerts(nil) != nil {
 		t.Errorf("asked %q", queries["secrets"])
+	}
+}
+
+// linked serves cursor pages: `after` picks the page, and every page but the last links the next.
+type linked struct {
+	pages   int
+	host    string
+	failAt  int
+	queries []string
+}
+
+func (l *linked) RoundTrip(req *http.Request) (*http.Response, error) {
+	reply := func(code int, link string, body any) (*http.Response, error) {
+		data, _ := json.Marshal(body)
+		h := http.Header{}
+		if link != "" {
+			h.Set("Link", link)
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(bytes.NewReader(data)), Header: h}, nil
+	}
+	switch {
+	case req.URL.Path == "/app/installations":
+		return reply(200, "", []any{map[string]any{"id": 7}})
+	case req.Method == "POST":
+		return reply(201, "", map[string]any{"token": "ghs_x", "expires_at": "2099-01-01T00:00:00Z",
+			"permissions": map[string]any{"secret_scanning_alerts": "read", "vulnerability_alerts": "read"}})
+	}
+	if req.URL.Host != "api.github.com" {
+		return nil, fmt.Errorf("the token was sent to %s", req.URL.Host)
+	}
+	l.queries = append(l.queries, req.URL.RawQuery)
+	n, _ := strconv.Atoi(req.URL.Query().Get("after"))
+	if l.failAt > 0 && n == l.failAt {
+		return reply(404, "", map[string]any{})
+	}
+	link := ""
+	if n+1 < l.pages {
+		link = fmt.Sprintf(`<https://%s/repositories/1/x?per_page=100&after=%d>; rel="next", <https://%s/x>; rel="first"`, l.host, n+1, l.host)
+	}
+	return reply(200, link, []any{map[string]any{"number": n}})
+}
+
+func TestAlertReadsFollowTheNextLinkUpToACap(t *testing.T) {
+	reads := map[string]func(*http.Client, []string) (map[string][]any, map[string]bool, error){
+		"dependabot": DependabotAlerts, "secret scanning": SecretScanningAlerts,
+	}
+	for name, read := range reads {
+		for _, c := range []struct {
+			pages, failAt, want int
+			more                bool
+		}{{1, 0, 1, false}, {3, 0, 3, false}, {10, 0, 10, false}, {12, 0, 10, true}, {3, 2, 2, true}} {
+			setup(t)
+			l := &linked{pages: c.pages, failAt: c.failAt, host: "elsewhere.example"}
+			got, more, err := read(&http.Client{Transport: l}, []string{"o/a"})
+			if err != nil || len(got["o/a"]) != c.want || more["o/a"] != c.more {
+				t.Errorf("%s %+v: %d alerts, more %v, %v", name, c, len(got["o/a"]), more["o/a"], err)
+			}
+			for _, q := range l.queries {
+				if !strings.HasPrefix(q, "state=open&per_page=100") || (name == "secret scanning") != strings.Contains(q, "hide_secret=true") {
+					t.Errorf("%s asked %q", name, q)
+				}
+			}
+		}
 	}
 }

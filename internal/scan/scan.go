@@ -144,9 +144,9 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	}
 	pages, err := github.CodeScanningAlerts(client, wanted)
 	alerts := orNothing("code scanning alerts", pages, err)
-	pages, err = github.SecretScanningAlerts(client, wanted)
+	pages, moreSecrets, err := github.SecretScanningAlerts(client, wanted)
 	secretAlerts := orNothing("secret scanning alerts", pages, err)
-	pages, err = github.DependabotAlerts(client, wanted)
+	pages, moreDependabot, err := github.DependabotAlerts(client, wanted)
 	dependabot := orNothing("Dependabot alerts", pages, err)
 	pages, err = github.ActionsSecrets(client, wanted)
 	secrets := orNothing("Actions secrets", pages, err)
@@ -163,6 +163,8 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		repos[i].CodeScanningAlerts = github.ParseAlerts(alerts[repos[i].FullName])
 		repos[i].SecretAlerts = github.ParseSecretAlerts(secretAlerts[repos[i].FullName])
 		repos[i].DependabotAlerts = github.ParseDependabotAlerts(dependabot[repos[i].FullName])
+		repos[i].SecretAlertsMore = moreSecrets[repos[i].FullName]
+		repos[i].DependabotAlertsMore = moreDependabot[repos[i].FullName]
 		repos[i].ActionsSecrets = github.ParseActionsSecrets(secrets[repos[i].FullName])
 		repos[i].OpenIssues = github.ParseIssues(issues[repos[i].FullName])
 		repos[i].RunsOnMain = github.ParseRuns(runs[repos[i].FullName])

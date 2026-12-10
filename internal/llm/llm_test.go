@@ -254,3 +254,17 @@ func TestThePromptGetsAFindingsPromptDetailInsteadOfItsDetail(t *testing.T) {
 		t.Errorf("prompt: %s", prompt)
 	}
 }
+
+// The alert's own finding can be suppressed while the secret is still in the file.
+func TestAnOpenSecretAlertWithholdsFilesAndDetailsEvenWithoutItsFinding(t *testing.T) {
+	repo := model.RepoSnapshot{FullName: "o/a", Readme: model.Ptr("LEAK-readme"),
+		SecretAlerts: &[]model.SecretScanningAlert{{Type: "t"}}}
+	findings := []model.Finding{{Repo: "o/a", Check: "c", Detail: "LEAK-detail"}}
+	if got := UserPrompt(findings, []model.RepoSnapshot{repo}); strings.Contains(got, "LEAK") {
+		t.Errorf("sent %s", got)
+	}
+	repo.SecretAlerts = &[]model.SecretScanningAlert{}
+	if got := UserPrompt(findings, []model.RepoSnapshot{repo}); !strings.Contains(got, "LEAK-readme") || !strings.Contains(got, "LEAK-detail") {
+		t.Errorf("nothing open withholds nothing: %s", got)
+	}
+}

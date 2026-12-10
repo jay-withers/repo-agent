@@ -104,8 +104,9 @@ func firstFew(parts []string, noun string) string {
 	return named
 }
 
-func pageCount(n int) string {
-	if n >= alertPage {
+// atLeast is a count of n, qualified where more were left unread.
+func atLeast(n int, more bool) string {
+	if more {
 		return fmt.Sprintf("at least %d", n)
 	}
 	return fmt.Sprint(n)
@@ -159,7 +160,7 @@ func OpenCodeScanningAlerts(s model.RepoSnapshot) []model.Finding {
 		age = model.Ptr(model.FloorDays(model.Now().Sub(*oldest)))
 	}
 	return finding(s, "security.open_code_scanning_alerts", severity,
-		fmt.Sprintf("%s open %s alert(s)", pageCount(len(alerts)), strings.Join(toolNames, " and ")),
+		fmt.Sprintf("%s open %s alert(s)", atLeast(len(alerts), len(alerts) >= alertPage), strings.Join(toolNames, " and ")),
 		breakdown+". Rules: "+named+". Code scanning reports without failing the "+
 			"build, so these sit in the Security tab until someone fixes or dismisses them.",
 		s.URL+"/security/code-scanning", age)
@@ -184,7 +185,7 @@ func OpenSecretScanningAlerts(s model.RepoSnapshot) []model.Finding {
 		byType.add(a.Type)
 		created = append(created, a.CreatedAt)
 	}
-	count := pageCount(len(*s.SecretAlerts))
+	count := atLeast(len(*s.SecretAlerts), s.SecretAlertsMore)
 	advice := "Revoke or rotate each one, then close its alert: removing it from the code leaves it in git history."
 	return promptFinding(s, "security.open_secret_scanning_alerts", "high",
 		count+" open secret scanning alert(s)",
@@ -212,7 +213,7 @@ func OpenDependabotAlerts(s model.RepoSnapshot) []model.Finding {
 	severity, breakdown := graded(severities)
 	advice := "Merge the update that fixes each one, or dismiss it with a reason."
 	return promptFinding(s, "security.open_dependabot_alerts", severity,
-		pageCount(len(alerts))+" open Dependabot alert(s)",
+		atLeast(len(alerts), s.DependabotAlertsMore)+" open Dependabot alert(s)",
 		breakdown+". Worst first: "+firstFew(named.order, "advisory(ies)")+". "+advice,
 		breakdown+". "+advice,
 		s.URL+"/security/dependabot", model.AgeDays(earliest(created)))

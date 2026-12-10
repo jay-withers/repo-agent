@@ -191,7 +191,10 @@ type RepoSnapshot struct {
 	OpenIssues         *[]Issue
 	SecretAlerts       *[]SecretScanningAlert
 	DependabotAlerts   *[]DependabotAlert
-	ActionsSecrets     *[]ActionsSecret
+	// Set where the list above is only part of what is open.
+	SecretAlertsMore     bool
+	DependabotAlertsMore bool
+	ActionsSecrets       *[]ActionsSecret
 	// The most recently merged pull requests, one page.
 	MergedPRs *[]PullRequest
 	// Set only on the shared preset's own repository, and only when it was read.

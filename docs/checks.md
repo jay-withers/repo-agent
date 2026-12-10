@@ -62,12 +62,22 @@ tri-state where nil stays silent.
   and creation date are parsed: its location and URL never reach the model,
   state, logs or email.
 - **`security.open_dependabot_alerts`** needs `Dependabot alerts: read`
-  (`vulnerability_alerts`) and is graded as code scanning is. The endpoint
-  pages by cursor, so a full page of 100 says "at least". Where alerts are
+  (`vulnerability_alerts`) and is graded as code scanning is. Where alerts are
   switched off GitHub answers 403, which `fetch` retries: a few wasted seconds
   per such repository, then silence.
 - **`security.old_secrets`** needs `Secrets: read`, which returns names and
   dates, never values. A secret updated 12 months ago or more is low, 24 medium.
+
+- **Both alert reads follow the `Link` header's `next` cursor**, up to 10 pages
+  of 100, so a critical alert past the first page still grades the finding. "At
+  least" means some were left unread: the cap, or a later page that failed.
+
+**A repository with an open secret scanning alert sends no file contents to the
+model**: the secret may be in its README, Dockerfile or Renovate config, and
+findings quote those. Its prompt entry has none of the three, and each finding
+without a `PromptDetail` sends a "withheld" line instead of its detail. This
+reads the alerts, not the finding, so suppressing the finding changes nothing.
+Where the alerts can't be read, nothing is withheld.
 
 **What the triage model is sent for these is counts and severities**
 (`PromptDetail`). Secret types, secret names, packages and the advisory ids of
@@ -76,7 +86,10 @@ reach the model and state too.
 
 **Known gaps.** The age of the App's own private key isn't visible: no API an
 installation can call reports it. Only repository secrets are aged, not
-environment or Dependabot secrets, which need other permissions.
+environment or Dependabot secrets, which need other permissions. GitHub's secret
+scanning list leaves out generic (non-provider) patterns unless they are
+requested by type, which this doesn't do, so those are neither reported nor a
+reason to withhold files.
 
 ## Checking an estate that is already declared
 

@@ -377,3 +377,27 @@ func TestASecretScanningAlertsValueAndLocationGoNowhere(t *testing.T) {
 		t.Error("the secret type reached the prompt or the state")
 	}
 }
+
+func TestARepositoryWithALeakedSecretSendsNoFileContentsToTheModel(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	editDetail(t, &fx, "jay-withers/delta", func(d map[string]any) {
+		d["readme"] = map[string]any{"text": "token: LEAK-readme"}
+		d["renovate0"] = map[string]any{"text": `{"hostRules": [{"token": "LEAK-renovate"}]}`}
+		d["dockerfile"] = map[string]any{"text": "FROM registry.example/LEAK-dockerfile:1\nUSER LEAK-user\n"}
+	})
+	got := &captured{}
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findingsOf(result, "security.open_secret_scanning_alerts")) != 1 || got.prompt == "" {
+		t.Fatal("nothing to look through")
+	}
+	if i := strings.Index(got.prompt, "LEAK"); i >= 0 {
+		t.Errorf("a file's contents reached the prompt: …%s…", got.prompt[max(0, i-80):min(len(got.prompt), i+40)])
+	}
+	if !strings.Contains(digest.Text(result), "LEAK-dockerfile") {
+		t.Error("the email still quotes what the check found")
+	}
+}
