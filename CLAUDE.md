@@ -91,8 +91,12 @@ make url       # says there's none: it's a job with no ingress
 - The `deploy-failed` / `build-failed` / `terraform-pending` / `deploy-pending` **label names
   are a contract** with jay-withers/workflows
   ([delivery](docs/checks.md#delivery-what-the-shared-workflows-are-waiting-on)).
-- Lock files and workflows are read whole (`blobText(..., false)`). Only
-  prompt-bound files are capped.
+- Lock files, workflows and `standard.drift`'s files are read whole
+  (`blobText(..., false)`). Only prompt-bound files are capped.
+- **`standard.drift` ports part of factory's `scripts/standard-check.py`**, <!-- docs-check: ignore -->
+  which stays the source of truth: change a ported rule, its wording or the
+  skip/exception tables in both
+  ([drift](docs/checks.md#drift-from-the-repo-standard)).
 - **The scan runs Sunday 18:00 UTC, and `BacklogMinAgeDays` and
   `BlockedPRDays` are coupled to it.** Move one and the other moves with it
   ([schedule](docs/checks.md#the-scan-runs-on-sunday-and-that-is-load-bearing)).
@@ -104,7 +108,8 @@ make url       # says there's none: it's a job with no ingress
 - Suggestions are never totalled, never in the subject line, and **never
   written to state**.
 - Never send file paths of an alert, or workflow contents, to DeepSeek. It is
-  China-hosted and may train on inputs. Use `deepseek-flash`, not the
+  China-hosted and may train on inputs. A finding whose detail names files
+  sets `PromptDetail`, which the prompt sends instead (`standard.drift`). Use `deepseek-flash`, not the
   `deepseek-chat` alias.
 
 ### GitHub API ([GitHub API](docs/design.md#github-api))

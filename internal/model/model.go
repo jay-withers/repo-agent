@@ -51,6 +51,12 @@ type Workflow struct {
 	Text string
 }
 
+// File is one file read from the default branch, by its path in the repository.
+type File struct {
+	Path string
+	Text string
+}
+
 // CodeScanningAlert is one open code scanning alert.
 type CodeScanningAlert struct {
 	Number    int
@@ -137,6 +143,15 @@ type RepoSnapshot struct {
 	Dockerfile         *string
 	Workflows          []Workflow
 	TerraformLock      *string
+	// The files factory's standard-check reads; nil when unreadable or absent.
+	RenovateJSON     *string
+	Makefile         *string
+	PreCommitConfig  *string
+	CommitlintConfig *string
+	// terraform/ and its subfolders, one level deep.
+	TerraformFiles []File
+	// template-repo-base's commitlint.config.js; nil when that repository wasn't read.
+	CanonicalCommitlint *string
 	// Nil when the catalogue could not be read, which must not read as "unmanaged".
 	InCatalogue *bool
 	// Nil when unread or undeclared; an empty slice means declared, requiring nothing.
@@ -191,6 +206,8 @@ type Finding struct {
 	Title       string
 	Detail      string
 	EvidenceURL string
+	// Sent to the triage model in place of Detail where Detail names files.
+	PromptDetail *string
 	// Days since the underlying fact became true, where there is a timestamp.
 	AgeDays *int
 

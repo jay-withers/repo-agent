@@ -43,6 +43,8 @@ type Settings struct {
 	FreezePath string
 	// The reusable workflows repository whose latest release pins are compared with.
 	SharedWorkflowsRepo string
+	// The template whose commitlint.config.js standard.drift compares with.
+	TemplateRepo string
 	// Empty switches history off.
 	StateContainerURL string
 	DigestEmailFrom   string
@@ -108,6 +110,7 @@ func Get() Settings {
 			FreezeRepo:          get("FREEZE_REPO", "jay-withers/renovate"),
 			FreezePath:          get("FREEZE_PATH", "terraform.json"),
 			SharedWorkflowsRepo: get("SHARED_WORKFLOWS_REPO", "jay-withers/workflows"),
+			TemplateRepo:        get("TEMPLATE_REPO", "jay-withers/template-repo-base"),
 			StateContainerURL:   get("STATE_CONTAINER_URL", ""),
 			DigestEmailFrom:     get("DIGEST_EMAIL_FROM", "repo-agent <onboarding@resend.dev>"),
 			LogLevel:            get("LOG_LEVEL", "INFO"),

@@ -3,10 +3,12 @@ package github
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jay-withers/repo-agent/internal/checks"
+	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
 )
 
@@ -261,5 +263,75 @@ func TestDetailQueryAsksForTheNewestReleasesWithTheirURLAndKind(t *testing.T) {
 	if !strings.Contains(query, fmt.Sprintf("releases(first: %d, orderBy: {field: CREATED_AT, direction: DESC})", ReleasePage)) ||
 		ReleasePage != 10 || !strings.Contains(query, "nodes { tagName publishedAt url isDraft isPrerelease }") {
 		t.Error(query)
+	}
+}
+
+func TestMergeDetailReadsTheStandardFilesWhole(t *testing.T) {
+	long := strings.Repeat("x", MaxFileChars+5)
+	blob := func(text string) map[string]any { return map[string]any{"text": text} }
+	detail := map[string]any{
+		"makefile":   blob(long),
+		"precommit":  blob("repos: []\n"),
+		"commitlint": nil,
+		"terraform": map[string]any{"entries": []any{
+			map[string]any{"name": "main.tf", "object": blob(long)},
+			map[string]any{"name": "logo.png", "object": map[string]any{}},
+			map[string]any{"name": "landingzones", "object": map[string]any{"entries": []any{
+				map[string]any{"name": "main.tf", "object": blob("module {}")},
+				map[string]any{"name": "modules", "object": map[string]any{"entries": []any{}}},
+			}}},
+		}},
+	}
+	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), detail)
+	if *s.Makefile != long || *s.PreCommitConfig != "repos: []\n" || s.CommitlintConfig != nil {
+		t.Error("standard files are read whole, and a missing one is nil")
+	}
+	want := []model.File{{Path: "terraform/main.tf", Text: long}, {Path: "terraform/landingzones/main.tf", Text: "module {}"}}
+	if !slices.Equal(s.TerraformFiles, want) {
+		t.Errorf("terraform files %v", s.TerraformFiles)
+	}
+	if got := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{"terraform": nil}); got.TerraformFiles != nil {
+		t.Error("no terraform/ is no files")
+	}
+}
+
+func TestDetailQueryReadsTheStandardFilesAndTerraformTwoLevelsDeep(t *testing.T) {
+	query, _ := DetailQuery([]string{"o/a"})
+	for _, want := range []string{
+		`makefile: object(expression: "HEAD:Makefile")`,
+		`precommit: object(expression: "HEAD:.pre-commit-config.yaml")`,
+		`commitlint: object(expression: "HEAD:commitlint.config.js")`,
+		`terraform: object(expression: "HEAD:terraform")`,
+	} {
+		if !strings.Contains(query, want) {
+			t.Errorf("no %s", want)
+		}
+	}
+	if strings.Count(query, "... on Tree") != 3 {
+		t.Error("terraform/ and one level of subfolders, beside .github/workflows")
+	}
+}
+
+func TestMergeDetailReadsRenovateJSONWhole(t *testing.T) {
+	long := strings.Repeat("x", MaxFileChars+5)
+	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{"renovate0": map[string]any{"text": long}})
+	if s.RenovateJSON == nil || *s.RenovateJSON != long {
+		t.Error("renovate.json is read whole for standard.drift")
+	}
+}
+
+func TestMergeDetailSkipsTerraformFilesThatArentOurs(t *testing.T) {
+	tree := func(entries ...any) map[string]any { return map[string]any{"entries": entries} }
+	entry := func(name string, object any) map[string]any { return map[string]any{"name": name, "object": object} }
+	blob := map[string]any{"text": "x"}
+	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{"terraform": tree(
+		entry(".terraform", tree(entry("main.tf", blob))),
+		entry("node_modules", tree(entry("main.tf", blob))),
+		entry(".venv", tree(entry("main.tf", blob))),
+		entry(".git", tree(entry("main.tf", blob))),
+		entry("main.tf", blob),
+	)})
+	if want := []model.File{{Path: "terraform/main.tf", Text: "x"}}; !slices.Equal(s.TerraformFiles, want) {
+		t.Errorf("files %v", s.TerraformFiles)
 	}
 }

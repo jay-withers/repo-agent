@@ -235,3 +235,22 @@ func TestPromptClipsFilesAndSendsNoWorkflowText(t *testing.T) {
 		t.Error("a finding with no snapshot sends no context")
 	}
 }
+
+func TestTheSystemPromptNamesTheStandardRulesAsAlreadyChecked(t *testing.T) {
+	_, rule7, _ := strings.Cut(SystemPrompt, "7. ")
+	rule7, _, _ = strings.Cut(rule7, "8. ")
+	for _, want := range []string{"Makefile targets", "pre-commit hooks", "commitlint", "job timeouts", "concurrency", "Terraform module pins"} {
+		if !strings.Contains(rule7, want) {
+			t.Errorf("rule 7 doesn't name %s", want)
+		}
+	}
+}
+
+func TestThePromptGetsAFindingsPromptDetailInsteadOfItsDetail(t *testing.T) {
+	f := model.Finding{Repo: "o/a", Check: "standard.drift", Severity: "low", Title: "t",
+		Detail: "tf-module-pin: terraform/main.tf:6: module source x", PromptDetail: model.Ptr("tf-module-pin (1)")}
+	prompt := UserPrompt([]model.Finding{f}, nil)
+	if strings.Contains(prompt, "terraform/main.tf") || !strings.Contains(prompt, `"detail":"tf-module-pin (1)"`) {
+		t.Errorf("prompt: %s", prompt)
+	}
+}

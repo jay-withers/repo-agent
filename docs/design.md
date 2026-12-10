@@ -259,7 +259,10 @@ about burst and concurrency.
 GraphQL costs are scored on the *potential* node count of the whole document,
 so one query aliasing every repository fails outright on a large installation
 rather than degrading. Repository names go in as **variables**, never
-interpolated: `") { evil }` is a legal GitHub repository name.
+interpolated: `") { evil }` is a legal GitHub repository name. Tree
+`entries` (`.github/workflows`, and `terraform/` two levels deep for
+`standard.drift`) are a list, not a connection, so they add nothing to that
+score; they add response size, which ten repositories' Terraform keeps small.
 
 **`branchProtectionRules` and `vulnerabilityAlerts` are deliberately absent**
 from that query. Both need permissions beyond the App's read-only

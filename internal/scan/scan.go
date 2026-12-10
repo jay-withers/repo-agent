@@ -187,6 +187,7 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		repos[i] = merged
 	}
 	attachSharedWorkflows(repos, settings.Get().SharedWorkflowsRepo)
+	attachCanonicalCommitlint(repos, settings.Get().TemplateRepo)
 	return repos, ignored, nil
 }
 
@@ -211,6 +212,18 @@ func attachSharedWorkflows(repos []model.RepoSnapshot, sharedRepo string) {
 	shared := &model.SharedWorkflows{Repo: repos[i].FullName, Latest: latest.Tag}
 	for j := range repos {
 		repos[j].SharedWorkflows = shared
+	}
+}
+
+// attachCanonicalCommitlint gives every snapshot the template's commitlint.config.js,
+// read from the template's own snapshot, so the check stays pure.
+func attachCanonicalCommitlint(repos []model.RepoSnapshot, templateRepo string) {
+	i := slices.IndexFunc(repos, func(r model.RepoSnapshot) bool { return strings.EqualFold(r.FullName, templateRepo) })
+	if i < 0 || repos[i].CommitlintConfig == nil {
+		return
+	}
+	for j := range repos {
+		repos[j].CanonicalCommitlint = repos[i].CommitlintConfig
 	}
 }
 

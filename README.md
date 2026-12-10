@@ -106,6 +106,7 @@ itself failed (an empty account answers 402); the subject stays as it is.
 | `workflows.pull_request_target_checkout` | high | `pull_request_target` workflow handling the PR's own head |
 | `container.unpinned_base_image` | medium | Root Dockerfile `FROM` without a digest |
 | `container.runs_as_root` | medium | Final stage has no non-root `USER` |
+| `standard.drift` | low | Breaks a rule of factory's repo standard (Makefile targets, pre-commit hooks and pins, Renovate preset, commitlint, workflow timeouts and state-lock concurrency, Terraform modules not pinned to a commit), each named; a port of part of factory's `standard-check`, which stays the source of truth |
 
 Archived repositories are skipped wholesale: every finding would be true,
 unactionable and permanent, which is how you train someone to ignore an email.
