@@ -112,8 +112,8 @@ make url       # says there's none: it's a job with no ingress
   China-hosted and may train on inputs. A finding whose detail names files
   sets `PromptDetail`, which the prompt sends instead (`standard.drift`). Use `deepseek-flash`, not the
   `deepseek-chat` alias.
-- **Nothing that names a weakness goes to DeepSeek or into a title**: secret
-  types and names, packages and advisory ids are `Detail` only
+- **Secret types, secret names, Dependabot packages and advisory ids never go to
+  DeepSeek or into a title**: they are `Detail` only
   ([alerts](docs/checks.md#security-alerts-and-secret-age)). A secret scanning
   alert is parsed as type and date alone, requested with `hide_secret=true`.
 
