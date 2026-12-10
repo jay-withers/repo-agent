@@ -29,11 +29,13 @@ once, on a dependency PR nobody reads closely.
 
 **Working.** Four stages, and the order of the middle two is the design:
 
-1. **Fetch** — the REST installation list, then one batched GraphQL query for
+1. **Fetch** — the REST installation list, then GraphQL queries, three
+   repositories at a time, for
    the Renovate config, README, Dockerfile, workflow files, open pull requests,
    branches and newest releases of each repository, then one REST page each of
    its issues, recent runs on the default branch, open code scanning, secret
-   scanning and Dependabot alerts, and Actions secret names.
+   scanning and Dependabot alerts, and Actions secret names. A repository whose
+   query fails is named in the digest as unread, not reported as missing files.
 2. **Check** — pure functions turn each snapshot into findings. Everything
    the digest reports as fact is established here.
 3. **Triage** — DeepSeek orders those findings and writes a short paragraph of

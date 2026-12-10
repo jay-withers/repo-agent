@@ -18,6 +18,7 @@ import (
 	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
+	"github.com/jay-withers/repo-agent/internal/state"
 )
 
 // TestASecretFailureFailsTheRunAndSavesNothing: when the recipient cannot be
@@ -399,5 +400,172 @@ func TestARepositoryWithALeakedSecretSendsNoFileContentsToTheModel(t *testing.T)
 	}
 	if !strings.Contains(digest.Text(result), "LEAK-dockerfile") {
 		t.Error("the email still quotes what the check found")
+	}
+}
+
+// absenceChecks are what a snapshot with no file data raises.
+var absenceChecks = []string{"renovate.missing_config", "hygiene.no_readme", "hygiene.no_ci"}
+
+// priorState remembers one open finding per repository and check, and suppresses the first.
+func priorState(t *testing.T, repos []string, check string) json.RawMessage {
+	t.Helper()
+	prior := state.Empty()
+	for i, repo := range repos {
+		f := model.Finding{Repo: repo, Check: check}
+		prior.Findings[f.ID()] = state.KnownFinding{FirstSeen: "2026-10-01", Repo: repo, Check: check, Title: "remembered " + repo}
+		if i == 0 {
+			prior.Suppressed[f.ID()] = state.Suppression{Reason: "known", Added: "2026-10-01"}
+		}
+	}
+	return json.RawMessage(prior.ToJSON())
+}
+
+// checkUnread asserts what a run may and may not say about repositories it could not read.
+func checkUnread(t *testing.T, result model.ScanResult, saved []byte, unread []string, check string) {
+	t.Helper()
+	for _, f := range result.Findings {
+		if slices.Contains(unread, f.Repo) && slices.Contains(absenceChecks, f.Check) {
+			t.Errorf("raised from missing data: %s %s", f.Repo, f.Check)
+		}
+	}
+	for _, r := range result.Resolved {
+		if slices.Contains(unread, r.Repo) {
+			t.Errorf("reported resolved: %+v", r)
+		}
+	}
+	after, err := state.FromJSON(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, repo := range unread {
+		id := model.Finding{Repo: repo, Check: check}.ID()
+		if got := after.Findings[id]; got.FirstSeen != "2026-10-01" || got.Title != "remembered "+repo {
+			t.Errorf("%s lost from state: %+v", repo, got)
+		}
+		if _, ok := after.Suppressed[id]; i == 0 && !ok {
+			t.Errorf("%s lost its suppression", repo)
+		}
+	}
+	text, html := digest.Text(result), digest.HTML(result)
+	if !strings.Contains(text, "releases are not listed") || !strings.Contains(html, "releases are not listed") {
+		t.Error("the digest does not say their releases are missing")
+	}
+	for _, repo := range unread {
+		line := func(body string) bool {
+			_, rest, found := strings.Cut(body, "Could not read ")
+			rest, _, _ = strings.Cut(rest, "earlier findings are kept")
+			return found && strings.Contains(rest, repo)
+		}
+		if !line(text) || !line(html) {
+			t.Errorf("the digest does not say %s could not be read:\n%s", repo, text)
+		}
+	}
+}
+
+func TestOneFailedBatchOrNullAliasCostsOnlyItsOwnRepositories(t *testing.T) {
+	for name, tc := range map[string]struct {
+		breakIt func(*fixture)
+		unread  []string
+	}{
+		// Batches are alpha, beta, gamma and then delta, epsilon.
+		"failed batch": {func(fx *fixture) { fx.DetailFails = []string{"jay-withers/delta"} },
+			[]string{"jay-withers/delta", "jay-withers/epsilon"}},
+		"null alias": {func(fx *fixture) { delete(fx.Details, "jay-withers/delta") },
+			[]string{"jay-withers/delta"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := loadFixture(t, "full")
+			fx.PriorState = priorState(t, tc.unread, "hygiene.no_readme")
+			store := setupScenario(t, fx)
+			tc.breakIt(&fx)
+			got := &captured{}
+			result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkUnread(t, result, store.saved, tc.unread, "hygiene.no_readme")
+			for _, r := range result.Repos {
+				if r.FullName == "jay-withers/alpha" && len(r.Workflows)+len(r.OpenPRs) == 0 {
+					t.Error("a repository in another batch was not read")
+				}
+			}
+			for _, repo := range tc.unread {
+				if strings.Contains(got.prompt, `"repo":"`+repo+`","description"`) {
+					t.Errorf("%s was described to the model from data never read", repo)
+				}
+			}
+		})
+	}
+}
+
+func TestFindingsThatNeedNoDetailAreStillRaisedForAnUnreadRepository(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	fx.DetailFails = []string{"jay-withers/delta"}
+	fx.Permissions["secret_scanning_alerts"] = "read"
+	fx.SecretAlerts = map[string]json.RawMessage{"jay-withers/delta": json.RawMessage(
+		`[{"secret_type": "x", "created_at": "2026-11-27T18:00:00Z"}]`)}
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := findingsOf(result, "security.open_secret_scanning_alerts")
+	if len(found) != 1 || found[0].Repo != "jay-withers/delta" {
+		t.Errorf("got %+v", found)
+	}
+}
+
+func TestWhenEveryDetailQueryFailsNothingFalseIsReported(t *testing.T) {
+	fx := loadFixture(t, "full")
+	unread := []string{"jay-withers/alpha", "jay-withers/beta", "jay-withers/gamma", "jay-withers/delta", "jay-withers/epsilon"}
+	fx.PriorState = priorState(t, unread, "hygiene.no_readme")
+	store := setupScenario(t, fx)
+	fx.DetailError = "Something went wrong while executing your query."
+	result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkUnread(t, result, store.saved, unread, "hygiene.no_readme")
+}
+
+// A repository added without a canned detail reply comes back as a null alias.
+func TestAnUnreadSourceRepositoryDoesNotResolveTheFindingsComparedAgainstIt(t *testing.T) {
+	for name, tc := range map[string]struct{ source, check string }{
+		"shared workflows": {workflowsRepo, "workflows.outdated_shared_workflows"},
+		"template":         {templateRepo, "standard.drift"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := loadFixture(t, "full")
+			// epsilon is read, and has neither finding without the source to compare with.
+			readRepo := []string{"jay-withers/epsilon"}
+			fx.PriorState = priorState(t, readRepo, tc.check)
+			prior, err := state.FromJSON(fx.PriorState)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone := model.Finding{Repo: readRepo[0], Check: "hygiene.stale"}
+			prior.Findings[gone.ID()] = state.KnownFinding{FirstSeen: "2026-10-01", Repo: gone.Repo, Check: gone.Check, Title: "gone"}
+			fx.PriorState = json.RawMessage(prior.ToJSON())
+			store := setupScenario(t, fx)
+			fx.Repos = append(fx.Repos, json.RawMessage(tc.source))
+			result, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Resolved) != 1 || result.Resolved[0].Title != "gone" {
+				t.Errorf("only the unrelated finding is resolved: %+v", result.Resolved)
+			}
+			after, err := state.FromJSON(store.saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := model.Finding{Repo: readRepo[0], Check: tc.check}.ID()
+			if _, ok := after.Findings[id]; !ok {
+				t.Error("lost from state")
+			}
+			if _, ok := after.Suppressed[id]; !ok {
+				t.Error("lost its suppression")
+			}
+		})
 	}
 }

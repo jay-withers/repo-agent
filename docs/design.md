@@ -255,14 +255,16 @@ Everything needed comes from `GET /installation/repositories` plus a batched
 GraphQL query. Requests are sequential on one client; secondary limits are
 about burst and concurrency.
 
-**The detail query batches ten repositories per request, not all of them.**
-GraphQL costs are scored on the *potential* node count of the whole document,
-so one query aliasing every repository fails outright on a large installation
-rather than degrading. Repository names go in as **variables**, never
+**The detail query batches three repositories per request.** GraphQL costs are
+scored on the *potential* node count of the whole document, and GitHub answers
+502 to a query still running after about ten seconds. At ten repositories a
+batch took 9s or timed out, mostly on open pull requests' `mergeStateStatus`
+and the `terraform/` tree; at five one still timed out; at three each took 2-6s.
+Repository names go in as **variables**, never
 interpolated: `") { evil }` is a legal GitHub repository name. Tree
 `entries` (`.github/workflows`, and `terraform/` two levels deep for
 `standard.drift`) are a list, not a connection, so they add nothing to that
-score; they add response size, which ten repositories' Terraform keeps small.
+score; they add response size and query time.
 
 **`branchProtectionRules` and `vulnerabilityAlerts` are deliberately absent**
 from that query. GraphQL reports a permission failure as an `errors` entry —
@@ -272,8 +274,17 @@ are read per repository over REST instead, like code scanning and secret
 scanning alerts, issues, workflow runs and Actions secrets: a permission the
 App lacks then costs only its own checks.
 
-A failed detail query **degrades** the run rather than ending it: the REST list
-alone still reports every repository and every hygiene finding.
+A failed batch, or a null alias, **degrades** the run for those repositories
+alone. Each is marked unread (`DetailUnread`), because empty file fields would
+otherwise read as files that don't exist: a digest once reported every
+repository as having no Renovate config, README or CI. An unread repository
+gets only the checks that need nothing from the query (`checks.withoutDetail`,
+an allow-list, so a new check is silent there until added), its other findings
+stay in state rather than reading as resolved, the model is not told about its
+files, and the digest names it and says its releases are not listed. An unread
+shared-workflows or template repository likewise keeps every repository's
+`workflows.outdated_shared_workflows` or `standard.drift` finding. If every batch fails the digest still goes out,
+naming every repository.
 
 **GitHub App auth is hand-rolled on golang-jwt (v5).** Sign an RS256 JWT
 (`iss` = app id, `iat` backdated 60s for clock skew, `exp` ≤ 600s or GitHub

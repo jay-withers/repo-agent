@@ -30,6 +30,9 @@ func newCount(findings []model.Finding) int {
 func Subject(r model.ScanResult) string {
 	repos, findings := len(r.Repos), len(r.Findings)
 	if findings == 0 {
+		if n := len(unreadRepos(r)); n > 0 {
+			return fmt.Sprintf("repo-agent — %d repos, %d could not be read", repos, n)
+		}
 		return fmt.Sprintf("repo-agent — %d repos, nothing to flag", repos)
 	}
 	plural := "s"
@@ -68,6 +71,26 @@ func lowBalance(r model.ScanResult) string {
 	return "DeepSeek balance is $" + *r.Usage.BalanceUSD + ": triage stops when it runs out. Top it up."
 }
 
+func unreadRepos(r model.ScanResult) []string {
+	var names []string
+	for _, repo := range sortedRepos(r) {
+		if repo.DetailUnread {
+			names = append(names, repo.FullName)
+		}
+	}
+	return names
+}
+
+// unreadNotice stops a repository nobody could read looking like a clean one.
+func unreadNotice(r model.ScanResult) string {
+	names := unreadRepos(r)
+	if len(names) == 0 {
+		return ""
+	}
+	return "Could not read " + strings.Join(names, ", ") + ": file, branch and pull request " +
+		"checks were skipped, releases are not listed, and earlier findings are kept."
+}
+
 func andMore(x model.Shipped) string {
 	if x.More {
 		return " … and more"
@@ -82,6 +105,9 @@ func Text(r model.ScanResult) string {
 		lines = append(lines, banner, "")
 	}
 	lines = append(lines, fmt.Sprintf("Scanned %d repositories.", len(r.Repos)), "")
+	if notice := unreadNotice(r); notice != "" {
+		lines = append(lines, notice, "")
+	}
 	if r.Summary != "" {
 		lines = append(lines, r.Summary, "")
 	}
@@ -218,9 +244,11 @@ func HTML(r model.ScanResult) string {
 	}
 
 	banner := ""
-	if text := lowBalance(r); text != "" {
-		banner = "<p style='background:#fff4e5; border-left:3px solid #e69500; " +
-			"padding:8px 12px; margin:0 0 12px'>" + esc(text) + "</p>"
+	for _, text := range []string{lowBalance(r), unreadNotice(r)} {
+		if text != "" {
+			banner += "<p style='background:#fff4e5; border-left:3px solid #e69500; " +
+				"padding:8px 12px; margin:0 0 12px'>" + esc(text) + "</p>"
+		}
 	}
 
 	shipped := ""

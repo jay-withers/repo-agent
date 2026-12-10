@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -54,9 +55,11 @@ type fixture struct {
 	Catalogue     *string                    `json:"catalogue"`
 	Freeze        *string                    `json:"freeze"`
 	DetailError   string                     `json:"detail_error"`
-	PriorState    json.RawMessage            `json:"prior_state"`
-	EmailTo       *string                    `json:"email_to"`
-	DeepSeek      *struct {
+	// DetailFails names repositories whose whole batch is refused; no golden uses it.
+	DetailFails []string        `json:"-"`
+	PriorState  json.RawMessage `json:"prior_state"`
+	EmailTo     *string         `json:"email_to"`
+	DeepSeek    *struct {
 		Reply   json.RawMessage `json:"reply"`
 		Model   string          `json:"model"`
 		Usage   json.RawMessage `json:"usage"`
@@ -201,6 +204,12 @@ func (tr transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				return reply(200, map[string]any{"errors": []any{map[string]any{"message": fx.DetailError}}}), nil
 			}
 			variables, _ := body["variables"].(map[string]any)
+			for key, name := range variables {
+				owner := variables["o"+key[1:]]
+				if key[0] == 'n' && slices.Contains(fx.DetailFails, fmt.Sprintf("%s/%s", owner, name)) {
+					return reply(502, map[string]any{}), nil
+				}
+			}
 			data := map[string]any{}
 			for key, owner := range variables {
 				if !strings.HasPrefix(key, "o") {

@@ -9,7 +9,9 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -249,45 +251,55 @@ func TestPerRepoKeepsUnreadableAsNil(t *testing.T) {
 	}
 }
 
-func TestRepoDetailsBatchesTenAndSkipsNullAliases(t *testing.T) {
-	setup(t)
-	var batches []map[string]any
+// detailRoutes answers every detail query but the ones `refuse` picks, with o1's alias null.
+func detailRoutes(batches *[]map[string]any, refuse func(map[string]any) bool) map[string]route {
 	routes := tokenRoutes(nil, "2099-01-01T00:00:00Z")
 	routes["POST /graphql"] = func(r *http.Request) (int, any) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		vars := body["variables"].(map[string]any)
-		batches = append(batches, vars)
+		if refuse(vars) {
+			return 502, map[string]any{}
+		}
+		*batches = append(*batches, vars)
 		data := map[string]any{}
 		for k := range vars {
-			if strings.HasPrefix(k, "o") && k != "o3" {
+			if strings.HasPrefix(k, "o") && k != "o1" {
 				data["r"+k[1:]] = map[string]any{"nameWithOwner": "x"}
 			}
 		}
 		return 200, map[string]any{"data": data}
 	}
-	var names []string
-	for i := range 12 {
-		names = append(names, "own/r"+string(rune('a'+i)))
-	}
-	details, err := RepoDetails(&http.Client{Transport: &fake{routes: routes}}, names)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(batches) != 2 || len(batches[0]) != 20 || len(batches[1]) != 4 {
+	return routes
+}
+
+var sevenRepos = []string{"own/a", "own/b", "own/c", "own/d", "own/e", "own/f", "own/g"}
+
+func TestRepoDetailsAsksForAtMostThreeRepositoriesARequest(t *testing.T) {
+	setup(t)
+	var batches []map[string]any
+	routes := detailRoutes(&batches, func(map[string]any) bool { return false })
+	details := RepoDetails(&http.Client{Transport: &fake{routes: routes}}, sevenRepos)
+	if len(batches) != 3 || len(batches[0]) != 6 || len(batches[1]) != 6 || len(batches[2]) != 2 {
 		t.Errorf("batches %v", batches)
 	}
-	if len(details) != 11 || details["own/rd"] != nil {
-		t.Errorf("r3 of each batch is null and omitted: %d details", len(details))
+	if len(details) != 5 || details["own/b"] != nil || details["own/e"] != nil {
+		t.Errorf("null aliases are omitted: %v", details)
 	}
 	// A name is a variable, never part of the document.
 	query, vars := DetailQuery([]string{`o/") { evil }`})
 	if strings.Contains(query, "evil") || vars["n0"] != `") { evil }` {
 		t.Error("the name leaked into the query")
 	}
-	routes["POST /graphql"] = func(*http.Request) (int, any) { return 502, map[string]any{} }
-	if _, err := RepoDetails(&http.Client{Transport: &fake{routes: routes}}, names); err == nil {
-		t.Error("a failed batch is an error")
+}
+
+func TestAFailedDetailBatchCostsOnlyItsOwnRepositories(t *testing.T) {
+	setup(t)
+	var batches []map[string]any
+	routes := detailRoutes(&batches, func(vars map[string]any) bool { return vars["n0"] == "d" })
+	details := RepoDetails(&http.Client{Transport: &fake{routes: routes}}, sevenRepos)
+	if got := slices.Sorted(maps.Keys(details)); !slices.Equal(got, []string{"own/a", "own/c", "own/g"}) {
+		t.Errorf("got %v", got)
 	}
 }
 

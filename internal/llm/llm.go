@@ -450,7 +450,8 @@ func UserPrompt(findings []model.Finding, repos []model.RepoSnapshot) string {
 	context := []any{}
 	for _, name := range sorted {
 		repo, ok := byName[name]
-		if !ok {
+		// An unread repository's empty fields would read to the model as absent files.
+		if !ok || repo.DetailUnread {
 			continue
 		}
 		if hasOpenSecret(repo) {

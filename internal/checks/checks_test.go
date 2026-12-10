@@ -6,6 +6,7 @@ package checks
 // branches of the gate logic.
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,5 +155,24 @@ func TestAgeDaysFloorsLikeTimedelta(t *testing.T) {
 	s.CodeScanningAlerts = &[]model.CodeScanningAlert{{Rule: "r", Severity: "low", CreatedAt: &future}}
 	if got := OpenCodeScanningAlerts(s); *got[0].AgeDays != -1 {
 		t.Errorf("the alert check keeps Python's unfloored days: %v", *got[0].AgeDays)
+	}
+}
+
+func TestAnUnreadRepositoryStillGetsEveryIssueOnlyCheck(t *testing.T) {
+	renovate := func(title, body string) model.Issue {
+		return model.Issue{Title: title, Author: "renovate[bot]", Body: body}
+	}
+	s := model.RepoSnapshot{FullName: "o/a", DetailUnread: true, HasLicense: true, Description: model.Ptr("d"),
+		OpenIssues: &[]model.Issue{
+			renovate(ConfigErrorTitle, ""),
+			renovate(model.DashboardTitle, "## Repository problems\n\n- WARN: x\n\n## Pending Approval\n\n- [ ] <!-- approve-branch=renovate/y -->y\n"),
+		}}
+	var got []string
+	for _, f := range RunAll(s) {
+		got = append(got, f.Check)
+	}
+	want := []string{"renovate.config_error", "renovate.dashboard_problems", "renovate.pending_approval"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

@@ -71,7 +71,7 @@ query RepoDetails($o0: String!, $n0: String!) {
     }
     # One page of branches for `hygiene.stale_branches`. Fifty rather than a
     # hundred because GraphQL scores the *potential* node count — 50 refs, each
-    # with an open-PR count, across a ten-repository batch is comfortably
+    # with an open-PR count, across a three-repository batch is comfortably
     # inside the limit; `totalCount` lets the check say "at least" when it is
     # not the whole list.
     branches: refs(refPrefix: "refs/heads/", first: 50) {

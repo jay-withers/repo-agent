@@ -1,1 +1,1 @@
-repo-agent — 3 findings across 2 repos (3 new)
+repo-agent — 2 repos, 1 could not be read

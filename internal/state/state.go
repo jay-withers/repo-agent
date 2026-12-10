@@ -204,7 +204,8 @@ func (r Reconciled) New() []model.Finding {
 }
 
 // Reconcile is pure. Suppressed findings are still found, so not resolved.
-func Reconcile(prior State, findings []model.Finding, now time.Time) Reconciled {
+// A missing finding the run could not have found (unknown) is carried over.
+func Reconcile(prior State, findings []model.Finding, unknown func(KnownFinding) bool, now time.Time) Reconciled {
 	stamp := now.UTC().Format("2006-01-02")
 	var reported, held []model.Finding
 	carried := map[string]KnownFinding{}
@@ -225,8 +226,13 @@ func Reconcile(prior State, findings []model.Finding, now time.Time) Reconciled 
 	}
 	var resolved []KnownFinding
 	for _, id := range sortedKeys(prior.Findings) {
-		if _, still := carried[id]; !still {
-			resolved = append(resolved, prior.Findings[id])
+		if _, still := carried[id]; still {
+			continue
+		}
+		if known := prior.Findings[id]; unknown(known) {
+			carried[id] = known
+		} else {
+			resolved = append(resolved, known)
 		}
 	}
 	kept := map[string]Suppression{}

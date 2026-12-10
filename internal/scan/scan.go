@@ -43,7 +43,7 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	found := findings(repos)
 
 	prior := state.Load()
-	reconciled := state.Reconcile(prior, found, model.Now())
+	reconciled := state.Reconcile(prior, found, unknowable(repos), model.Now())
 	log.Info(fmt.Sprintf("%d finding(s): %d new, %d resolved, %d suppressed",
 		len(reconciled.Findings), len(reconciled.New()), len(reconciled.Resolved), len(reconciled.Suppressed)))
 
@@ -173,14 +173,11 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 		}
 	}
 
-	details, err := github.RepoDetails(client, wanted)
-	if err != nil {
-		log.Warn(fmt.Sprintf("detail query failed, continuing without it: %s", err))
-		return repos, ignored, nil
-	}
+	details := github.RepoDetails(client, wanted)
 	declared := github.Catalogue(client)
 	for i, r := range repos {
 		merged := github.MergeDetail(r, details[r.FullName])
+		merged.DetailUnread = !r.Archived && details[r.FullName] == nil
 		if declared != nil {
 			entry, ok := declared[r.Name]
 			merged.InCatalogue = model.Ptr(ok)
@@ -199,6 +196,24 @@ func snapshots(client *http.Client) ([]model.RepoSnapshot, []model.Ignored, erro
 	attachSharedWorkflows(repos, settings.Get().SharedWorkflowsRepo)
 	attachCanonicalCommitlint(repos, settings.Get().TemplateRepo)
 	return repos, ignored, nil
+}
+
+// unknowable says which remembered findings this run could not have found again:
+// an unread repository's, and those compared against an unread repository.
+func unknowable(repos []model.RepoSnapshot) func(state.KnownFinding) bool {
+	unread := map[string]bool{}
+	for _, r := range repos {
+		if r.DetailUnread {
+			unread[strings.ToLower(r.FullName)] = true
+		}
+	}
+	comparedWith := map[string]string{
+		"workflows.outdated_shared_workflows": settings.Get().SharedWorkflowsRepo,
+		"standard.drift":                      settings.Get().TemplateRepo,
+	}
+	return func(k state.KnownFinding) bool {
+		return unread[strings.ToLower(k.Repo)] || unread[strings.ToLower(comparedWith[k.Check])]
+	}
 }
 
 // attachSharedWorkflows gives every snapshot the shared workflows' highest
