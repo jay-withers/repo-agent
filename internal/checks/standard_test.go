@@ -52,8 +52,7 @@ func cleanRepo() model.RepoSnapshot {
 	s.PreCommitConfig = model.Ptr(stdPreCommit)
 	s.CommitlintConfig = model.Ptr(stdCommitlint)
 	s.CanonicalCommitlint = model.Ptr(stdCommitlint)
-	s.RenovateConfigPath = model.Ptr("renovate.json")
-	s.RenovateConfig = model.Ptr(`{"extends": ["github>jay-withers/renovate"]}` + "\n")
+	s.RenovateJSON = model.Ptr(`{"extends": ["github>jay-withers/renovate"]}` + "\n")
 	s.Workflows = []model.Workflow{{Name: "ci-pre-commit.yml", Text: stdCI}}
 	return s
 }
@@ -128,23 +127,23 @@ func TestStandardPreCommitMissingHook(t *testing.T) {
 
 func TestStandardRenovateExtends(t *testing.T) {
 	s := cleanRepo()
-	s.RenovateConfig = model.Ptr(`{"extends": ["config:recommended"], "regexManagers": []}`)
+	s.RenovateJSON = model.Ptr(`{"extends": ["config:recommended"], "regexManagers": []}`)
 	found := standardDrift(s)
 	wantRules(t, found, "renovate-extends")
 	if found[0].reason != "doesn't extend github>jay-withers/renovate" {
 		t.Errorf("reason %q", found[0].reason)
 	}
-	s.RenovateConfig = model.Ptr(`{}`)
+	s.RenovateJSON = model.Ptr(`{}`)
 	wantRules(t, standardDrift(s), "renovate-extends")
 }
 
 func TestStandardRenovateReadsOnlyRenovateJSONThatParses(t *testing.T) {
 	s := cleanRepo()
+	s.RenovateJSON = nil
 	s.RenovateConfig = model.Ptr(`{"extends": ["config:recommended"]}`)
 	s.RenovateConfigPath = model.Ptr(".github/renovate.json5")
 	wantRules(t, standardDrift(s))
-	s.RenovateConfigPath = model.Ptr("renovate.json")
-	s.RenovateConfig = model.Ptr(`{"extends": [`)
+	s.RenovateJSON = model.Ptr(`{"extends": [`)
 	wantRules(t, standardDrift(s))
 }
 
@@ -345,7 +344,7 @@ func TestStandardModuleFilesAreReadRootFirstThenEachComponent(t *testing.T) {
 func TestStandardExceptionExcusesOnlyItsRule(t *testing.T) {
 	s := cleanRepo()
 	s.Name, s.FullName = "renovate", "jay-withers/renovate"
-	s.RenovateConfig = model.Ptr(`{"extends": ["local>jay-withers/renovate"]}`)
+	s.RenovateJSON = model.Ptr(`{"extends": ["local>jay-withers/renovate"]}`)
 	s.Makefile = model.Ptr("help:\n\t@true\ninstall:\n\t@true\nlint:\n\t@true\n")
 	got := StandardDrift(s)
 	if len(got) != 1 || strings.Contains(got[0].Detail, "renovate-extends") || !strings.Contains(got[0].Detail, "makefile-default") {
@@ -479,4 +478,15 @@ func TestStandardModuleSourceIsQuotedWithoutCredentialsOrQuery(t *testing.T) {
 			t.Errorf("%s: %v", source, found)
 		}
 	}
+}
+
+func TestStandardRenovateExtendsReadsTheWholeRootRenovateJSON(t *testing.T) {
+	s := cleanRepo()
+	whole := `{"description": "` + strings.Repeat("x", 9000) + `", "extends": ["github>jay-withers/renovate"]}`
+	s.RenovateConfig = model.Ptr(whole[:8000] + "\n… [truncated]")
+	s.RenovateJSON = model.Ptr(whole)
+	wantRules(t, standardDrift(s))
+	s.RenovateJSON = model.Ptr(`{"extends": ["config:recommended"]}`)
+	s.RenovateConfigPath = model.Ptr(".github/renovate.json5")
+	wantRules(t, standardDrift(s), "renovate-extends")
 }

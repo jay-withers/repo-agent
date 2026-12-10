@@ -175,6 +175,8 @@ func MergeDetail(s model.RepoSnapshot, detail map[string]any) model.RepoSnapshot
 		s.TerraformLock = blobText(detail["tflock_root"], false)
 	}
 
+	// renovate0 is renovate.json, the file factory's standard-check reads, uncapped.
+	s.RenovateJSON = blobText(detail["renovate0"], false)
 	s.Makefile = blobText(detail["makefile"], false)
 	s.PreCommitConfig = blobText(detail["precommit"], false)
 	s.CommitlintConfig = blobText(detail["commitlint"], false)

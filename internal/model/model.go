@@ -144,6 +144,7 @@ type RepoSnapshot struct {
 	Workflows          []Workflow
 	TerraformLock      *string
 	// The files factory's standard-check reads; nil when unreadable or absent.
+	RenovateJSON     *string
 	Makefile         *string
 	PreCommitConfig  *string
 	CommitlintConfig *string

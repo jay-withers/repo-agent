@@ -311,3 +311,11 @@ func TestDetailQueryReadsTheStandardFilesAndTerraformTwoLevelsDeep(t *testing.T)
 		t.Error("terraform/ and one level of subfolders, beside .github/workflows")
 	}
 }
+
+func TestMergeDetailReadsRenovateJSONWhole(t *testing.T) {
+	long := strings.Repeat("x", MaxFileChars+5)
+	s := MergeDetail(RepoSnapshot(map[string]any{"name": "a"}), map[string]any{"renovate0": map[string]any{"text": long}})
+	if s.RenovateJSON == nil || *s.RenovateJSON != long {
+		t.Error("renovate.json is read whole for standard.drift")
+	}
+}

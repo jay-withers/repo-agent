@@ -116,9 +116,7 @@ func standardDrift(s model.RepoSnapshot) []drift {
 	var found []drift
 	found = append(found, checkMakefile(deref(s.Makefile))...)
 	found = append(found, checkPreCommit(deref(s.PreCommitConfig))...)
-	if s.RenovateConfigPath != nil && *s.RenovateConfigPath == "renovate.json" {
-		found = append(found, checkRenovateExtends(deref(s.RenovateConfig))...)
-	}
+	found = append(found, checkRenovateExtends(deref(s.RenovateJSON))...)
 	found = append(found, checkCommitlint(deref(s.CommitlintConfig), s.CanonicalCommitlint)...)
 	found = append(found, checkWorkflows(s.Workflows)...)
 	found = append(found, checkModulePins(s.TerraformFiles)...)

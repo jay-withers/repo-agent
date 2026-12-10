@@ -229,7 +229,7 @@ in the same week**: the two must agree, and the tests mirror factory's
   full detail. A module source is quoted without its userinfo or query
   string, either of which can hold a token.
 - **Ported:** `makefile-targets`, `makefile-default`, `pre-commit-hooks`,
-  `pre-commit-pin`, `renovate-extends` (a root `renovate.json` that parses;
+  `pre-commit-pin`, `renovate-extends` (a root `renovate.json`, read whole, that parses;
   `renovate.config_error` covers one that doesn't), `commitlint`,
   `workflow-timeout`, `workflow-concurrency` and `tf-module-pin`.
 - **`commitlint` compares with template-repo-base's own file**, read by the
