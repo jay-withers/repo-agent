@@ -213,8 +213,11 @@ repository's secrets is not.
 `workflows.outdated_shared_workflows` compares each repository's pins to
 `SHARED_WORKFLOWS_REPO` (default `jay-withers/workflows`) with that
 repository's latest release, which the detail query already fetched: the
-highest `vX.Y.Z` among its newest ten releases, drafts and prereleases skipped,
-not simply the newest created. The scan attaches it to every snapshot after the
+highest `vX.Y.Z` among its newest ten releases published before the week's
+Monday (00:00 UTC), drafts and prereleases skipped, not simply the newest
+created. Renovate raises pin bumps on Mondays, so a later release is not yet
+due: counting it reported most of the estate as behind on a Sunday. A week with
+more than ten releases leaves none to compare with, and the check stays silent. The scan attaches it to every snapshot after the
 merge, as it attaches the catalogue, so
 the check stays pure. Only SHA pins carrying a `# vX.Y.Z` comment count, the
 oldest decides, and the finding names the workflows holding it. **Patch lag is

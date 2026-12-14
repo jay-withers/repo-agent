@@ -106,7 +106,7 @@ itself failed (an empty account answers 402); the subject stays as it is.
 | `security.old_secrets` | low/medium | Repository Actions secrets not updated in 12+ months, by name; medium when any is 24+ months. Silent where the App lacks the permission |
 | `workflows.unpinned_actions` | high | Third-party action referenced by a mutable tag |
 | `workflows.unpinned_first_party_actions` | low | GitHub-owned action on a tag |
-| `workflows.outdated_shared_workflows` | low/medium | The oldest SHA pin to `jay-withers/workflows` (by its `# vX.Y.Z` comment) is a minor or more behind that repo's highest stable release; medium when a major behind. Patch lag is silent |
+| `workflows.outdated_shared_workflows` | low/medium | The oldest SHA pin to `jay-withers/workflows` (by its `# vX.Y.Z` comment) is a minor or more behind that repo's highest stable release out before Monday; medium when a major behind. Patch lag is silent |
 | `workflows.retired_runners` | medium | Runner image GitHub has withdrawn or will |
 | `workflows.unscoped_token` | medium | No `permissions:` at the top or on every job, so the token takes the repo default |
 | `workflows.pull_request_target_checkout` | high | `pull_request_target` workflow handling the PR's own head |

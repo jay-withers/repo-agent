@@ -569,3 +569,20 @@ func TestAnUnreadSourceRepositoryDoesNotResolveTheFindingsComparedAgainstIt(t *t
 		})
 	}
 }
+
+// Renovate raises pin bumps on Mondays, so a later release is not yet due.
+func TestTheSharedWorkflowsLatestIsTheHighestReleasedBeforeMonday(t *testing.T) {
+	restore := model.Now
+	t.Cleanup(func() { model.Now = restore })
+	model.Now = func() time.Time { return time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC) }
+	on := func(day, hour int) *time.Time { return model.Ptr(time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC)) }
+	repos := []model.RepoSnapshot{{FullName: "jay-withers/workflows", Releases: []model.Release{
+		{Tag: "v1.45.0", PublishedAt: on(11, 10)},
+		{Tag: "v1.42.0", PublishedAt: on(7, 0)},
+		{Tag: "v1.41.0", PublishedAt: on(6, 23)},
+	}}}
+	attachSharedWorkflows(repos, "jay-withers/workflows")
+	if repos[0].SharedWorkflows == nil || repos[0].SharedWorkflows.Latest != "v1.41.0" {
+		t.Errorf("got %+v", repos[0].SharedWorkflows)
+	}
+}

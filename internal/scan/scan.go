@@ -217,7 +217,8 @@ func unknowable(repos []model.RepoSnapshot) func(state.KnownFinding) bool {
 }
 
 // attachSharedWorkflows gives every snapshot the shared workflows' highest
-// stable release, read from that repository's own snapshot, so the check stays pure.
+// stable release out before this week's Monday, read from that repository's own
+// snapshot, so the check stays pure. Renovate raises pin bumps on Mondays.
 func attachSharedWorkflows(repos []model.RepoSnapshot, sharedRepo string) {
 	i := slices.IndexFunc(repos, func(r model.RepoSnapshot) bool { return strings.EqualFold(r.FullName, sharedRepo) })
 	if i < 0 {
@@ -225,9 +226,12 @@ func attachSharedWorkflows(repos []model.RepoSnapshot, sharedRepo string) {
 	}
 	var latest *model.Release
 	var highest checks.Version
+	today := model.Now().UTC().Truncate(24 * time.Hour)
+	monday := today.AddDate(0, 0, -(int(today.Weekday())+6)%7)
 	for j, rel := range repos[i].Releases {
 		v, ok := checks.ParseVersion(rel.Tag)
-		if ok && !rel.Draft && !rel.Prerelease && (latest == nil || slices.Compare(v[:], highest[:]) > 0) {
+		due := rel.PublishedAt == nil || rel.PublishedAt.Before(monday)
+		if ok && due && !rel.Draft && !rel.Prerelease && (latest == nil || slices.Compare(v[:], highest[:]) > 0) {
 			latest, highest = &repos[i].Releases[j], v
 		}
 	}
