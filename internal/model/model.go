@@ -136,7 +136,8 @@ type WorkflowRun struct {
 	URL        string
 }
 
-// SharedWorkflows is the reusable-workflows repository and its latest release tag.
+// SharedWorkflows is the reusable-workflows repository and its latest release tag that
+// Renovate has had a Monday to raise.
 type SharedWorkflows struct {
 	Repo   string
 	Latest string
