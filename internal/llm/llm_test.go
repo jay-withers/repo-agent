@@ -19,7 +19,7 @@ import (
 func isolate(t *testing.T, key string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	t.Setenv("KEY_VAULT_URI", "")
+	t.Setenv("SSM_PARAMETER_PREFIX", "")
 	t.Setenv("DEEPSEEK_API_KEY", key)
 	settings.Reset()
 	restore := fetch.Sleep
@@ -154,11 +154,11 @@ func TestTriageWithAMissingBalanceStillReports(t *testing.T) {
 
 func TestABrokenKeyFailsTheRun(t *testing.T) {
 	isolate(t, "")
-	t.Setenv("KEY_VAULT_URI", "https://kv.example")
+	t.Setenv("SSM_PARAMETER_PREFIX", "/repo-agent/test")
 	settings.Reset()
-	restore := settings.VaultGetter
-	t.Cleanup(func() { settings.VaultGetter = restore })
-	settings.VaultGetter = func(context.Context, string, string) (string, bool, error) {
+	restore := settings.ParameterGetter
+	t.Cleanup(func() { settings.ParameterGetter = restore })
+	settings.ParameterGetter = func(context.Context, string) (string, bool, error) {
 		return "", false, errors.New("401")
 	}
 	if _, err := Triage(&http.Client{Transport: &deepseek{}}, findings, repos); err == nil {

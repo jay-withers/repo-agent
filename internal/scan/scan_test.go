@@ -27,13 +27,13 @@ import (
 func TestASecretFailureFailsTheRunAndSavesNothing(t *testing.T) {
 	fx := loadFixture(t, "full")
 	store := setupScenario(t, fx)
-	t.Setenv("KEY_VAULT_URI", "https://kv.example")
+	t.Setenv("SSM_PARAMETER_PREFIX", "/repo-agent/test")
 	t.Setenv("DIGEST_EMAIL_TO", "")
 	settings.Reset()
-	restore := settings.VaultGetter
-	t.Cleanup(func() { settings.VaultGetter = restore })
-	settings.VaultGetter = func(_ context.Context, _, name string) (string, bool, error) {
-		return "", false, errors.New("403 reading " + name)
+	restore := settings.ParameterGetter
+	t.Cleanup(func() { settings.ParameterGetter = restore })
+	settings.ParameterGetter = func(_ context.Context, path string) (string, bool, error) {
+		return "", false, errors.New("403 reading " + path)
 	}
 	_, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: &captured{}}}, true)
 	if err == nil {
@@ -41,6 +41,30 @@ func TestASecretFailureFailsTheRunAndSavesNothing(t *testing.T) {
 	}
 	if store.saved != nil {
 		t.Error("state was saved for a digest nobody was sent")
+	}
+}
+
+func TestASaveThatFailsAfterTheEmailFailsTheRun(t *testing.T) {
+	fx := loadFixture(t, "full")
+	store := setupScenario(t, fx)
+	store.writeErr = errors.New("AccessDeniedException")
+	got := &captured{}
+	_, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true)
+	if err == nil || !strings.Contains(err.Error(), "AccessDeniedException") {
+		t.Errorf("got %v", err)
+	}
+	if got.email == nil {
+		t.Error("the email goes out before the state is saved")
+	}
+}
+
+func TestAScanWithNoStoreConfiguredSucceeds(t *testing.T) {
+	fx := loadFixture(t, "full")
+	setupScenario(t, fx)
+	state.DefaultStore = func() (state.Store, error) { return nil, nil }
+	got := &captured{}
+	if _, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true); err != nil || got.email == nil {
+		t.Errorf("got %v, email %v", err, got.email != nil)
 	}
 }
 

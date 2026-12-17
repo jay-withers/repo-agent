@@ -89,8 +89,9 @@ func testKey(t *testing.T) string {
 }
 
 type memStore struct {
-	prior []byte
-	saved []byte
+	prior    []byte
+	saved    []byte
+	writeErr error
 }
 
 func (m *memStore) Read(context.Context) ([]byte, bool, error) {
@@ -98,6 +99,9 @@ func (m *memStore) Read(context.Context) ([]byte, bool, error) {
 }
 
 func (m *memStore) Write(_ context.Context, data []byte) error {
+	if m.writeErr != nil {
+		return m.writeErr
+	}
 	m.saved = data
 	return nil
 }
@@ -107,6 +111,7 @@ type captured struct {
 	prompt       string
 	systemPrompt string
 	email        map[string]any
+	emailStatus  int
 	freezeReads  int
 	runsBranches []string
 }
@@ -241,6 +246,9 @@ func (tr transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	case "api.resend.com":
 		tr.got.email = body
+		if tr.got.emailStatus != 0 {
+			return reply(tr.got.emailStatus, map[string]any{"message": "refused"}), nil
+		}
 		return reply(200, map[string]any{"id": "re_123"}), nil
 	}
 	tr.t.Errorf("unexpected request %s %s", req.Method, req.URL)
@@ -312,8 +320,8 @@ func setupScenario(t *testing.T, fx fixture) *memStore {
 	t.Setenv("GITHUB_APP_ID", "123456")
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", testKey(t))
 	t.Setenv("RESEND_API_KEY", "re_test")
-	t.Setenv("KEY_VAULT_URI", "")
-	for _, name := range []string{"DIGEST_EMAIL_TO", "DEEPSEEK_API_KEY", "IMAGE_TAG", "STATE_CONTAINER_URL"} {
+	t.Setenv("SSM_PARAMETER_PREFIX", "")
+	for _, name := range []string{"DIGEST_EMAIL_TO", "DEEPSEEK_API_KEY", "IMAGE_TAG", "STATE_TABLE"} {
 		t.Setenv(name, "")
 		_ = os.Unsetenv(name)
 	}

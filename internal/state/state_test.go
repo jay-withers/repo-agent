@@ -3,14 +3,15 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
 
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
@@ -159,81 +160,141 @@ func TestLoadNeverFails(t *testing.T) {
 func TestSaveReportsWhetherItLanded(t *testing.T) {
 	store := &fakeStore{}
 	useStore(t, store, nil)
-	if !Save(Empty()) || !bytes.HasPrefix(store.written, []byte("{\n  \"version\": 1")) {
-		t.Error("save")
+	if err := Save(Empty()); err != nil || !bytes.HasPrefix(store.written, []byte("{\n  \"version\": 1")) {
+		t.Errorf("save: %v", err)
 	}
-	useStore(t, &fakeStore{writeErr: errors.New("409")}, nil)
-	if Save(Empty()) {
-		t.Error("a failed write is false")
+	denied := errors.New("denied")
+	useStore(t, &fakeStore{writeErr: denied}, nil)
+	if err := Save(Empty()); !errors.Is(err, denied) {
+		t.Errorf("a failed write: %v", err)
 	}
 	useStore(t, nil, nil)
-	if Save(Empty()) {
-		t.Error("no store is false")
+	if err := Save(Empty()); !errors.Is(err, ErrNoStore) {
+		t.Errorf("no store: %v", err)
 	}
-	useStore(t, nil, errors.New("x"))
-	if Save(Empty()) {
-		t.Error("a broken store is false")
-	}
-}
-
-func TestDefaultStore(t *testing.T) {
-	t.Chdir(t.TempDir())
-	t.Setenv("STATE_CONTAINER_URL", "")
-	settings.Reset()
-	t.Cleanup(settings.Reset)
-	if s, err := DefaultStore(); s != nil || err != nil {
-		t.Errorf("off without a URL: %v %v", s, err)
-	}
-	t.Setenv("STATE_CONTAINER_URL", "https://acct.blob.core.windows.net/state/")
-	t.Setenv("AZURE_KEYVAULT_TOKEN", "tok")
-	settings.Reset()
-	if s, err := DefaultStore(); s == nil || err != nil {
-		t.Errorf("a blob store: %v %v", s, err)
+	useStore(t, nil, denied)
+	if err := Save(Empty()); !errors.Is(err, denied) {
+		t.Errorf("a broken store: %v", err)
 	}
 }
 
-// TestBlobStore talks to a minimal fake of the Blob service: a 404 is "no
-// document yet", anything else is an error, and a PUT is the upload.
-func TestBlobStore(t *testing.T) {
-	var uploaded []byte
-	mode := "ok"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPut:
-			buf := new(bytes.Buffer)
-			_, _ = buf.ReadFrom(r.Body)
-			uploaded = buf.Bytes()
-			w.WriteHeader(http.StatusCreated)
-		case mode == "missing":
-			w.Header().Set("x-ms-error-code", "BlobNotFound")
-			w.WriteHeader(http.StatusNotFound)
-		case mode == "denied":
-			w.Header().Set("x-ms-error-code", "AuthorizationFailure")
-			w.WriteHeader(http.StatusForbidden)
-		default:
-			w.Header().Set("Content-Length", "2")
-			_, _ = w.Write([]byte("{}"))
-		}
-	}))
-	t.Cleanup(srv.Close)
-	client, err := blockblob.NewClientWithNoCredential(srv.URL+"/state/state.json", nil)
+func TestTheDocumentSavedInAzureStillLoads(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "golden", "full", "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := blobStore{client}
+	s, err := FromJSON(raw)
+	if err != nil || len(s.Findings) == 0 || len(s.Suppressed) == 0 || s.ToJSON() != string(raw) {
+		t.Errorf("%d findings, %d suppressions, %v", len(s.Findings), len(s.Suppressed), err)
+	}
+}
+
+func TestHistoryIsOffWithoutATable(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("STATE_TABLE", "")
+	settings.Reset()
+	t.Cleanup(settings.Reset)
+	if s, err := DefaultStore(); s != nil || err != nil {
+		t.Errorf("got %v %v", s, err)
+	}
+}
+
+// fakeAWS points the SDK at a local server, and away from the developer's own profile.
+func fakeAWS(t *testing.T, handler http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	t.Chdir(t.TempDir())
+	for name, value := range map[string]string{
+		"AWS_ENDPOINT_URL": srv.URL, "AWS_REGION": "eu-west-2", "AWS_PROFILE": "", "AWS_DEFAULT_PROFILE": "",
+		"AWS_ENDPOINT_URL_DYNAMODB": "", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "",
+		"AWS_CONFIG_FILE": os.DevNull, "AWS_SHARED_CREDENTIALS_FILE": os.DevNull, "AWS_EC2_METADATA_DISABLED": "true",
+		"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_SESSION_TOKEN": "",
+		"STATE_TABLE": "repo-agent-test",
+	} {
+		t.Setenv(name, value)
+	}
+	settings.Reset()
+	t.Cleanup(settings.Reset)
+}
+
+func TestTheStateIsOneItemInTheTable(t *testing.T) {
+	var item json.RawMessage
+	reply := ""
+	fakeAWS(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			TableName      string
+			Key            json.RawMessage
+			ConsistentRead bool
+			Item           json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.TableName != "repo-agent-test" {
+			t.Errorf("request for %q: %v", in.TableName, err)
+		}
+		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+		switch target := r.Header.Get("X-Amz-Target"); {
+		case reply != "":
+			if strings.Contains(reply, "__type") {
+				w.WriteHeader(http.StatusBadRequest)
+			}
+			_, _ = w.Write([]byte(reply))
+		case strings.HasSuffix(target, ".PutItem"):
+			item = in.Item
+			_, _ = w.Write([]byte("{}"))
+		case strings.HasSuffix(target, ".GetItem"):
+			if !in.ConsistentRead || string(in.Key) != `{"id":{"S":"state"}}` {
+				t.Errorf("read %s, consistent %v", in.Key, in.ConsistentRead)
+			}
+			if item == nil {
+				_, _ = w.Write([]byte("{}"))
+				return
+			}
+			_, _ = w.Write([]byte(`{"Item": ` + string(item) + `}`))
+		default:
+			t.Errorf("unexpected %s", target)
+		}
+	})
+	store, err := DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
-	if data, found, err := store.Read(ctx); err != nil || !found || string(data) != "{}" {
-		t.Errorf("read: %q %v %v", data, found, err)
+	if _, found, err := store.Read(ctx); found || err != nil {
+		t.Errorf("no item is no state yet: %v %v", found, err)
 	}
-	mode = "missing"
-	if _, found, err := store.Read(ctx); err != nil || found {
-		t.Errorf("missing: %v %v", found, err)
+
+	s := Empty()
+	s.Findings["a"] = KnownFinding{FirstSeen: "2026-01-01", Title: "ü"}
+	if err := Save(s); err != nil {
+		t.Fatal(err)
 	}
-	mode = "denied"
-	if _, _, err := store.Read(ctx); err == nil {
-		t.Error("denied is an error")
+	var saved map[string]map[string]string
+	if err := json.Unmarshal(item, &saved); err != nil || saved["id"]["S"] != "state" || saved["document"]["S"] != s.ToJSON() {
+		t.Errorf("item %s: %v", item, err)
 	}
-	if err := store.Write(ctx, []byte(`{"a":1}`)); err != nil || string(uploaded) != `{"a":1}` {
-		t.Errorf("write: %v %q", err, uploaded)
+	if got := Load(); got.Findings["a"] != s.Findings["a"] {
+		t.Errorf("loaded %+v", got)
+	}
+
+	for _, broken := range []string{
+		`{"__type": "AccessDeniedException"}`, `{"__type": "ResourceNotFoundException"}`,
+		`{"Item": {"id": {"S": "state"}, "document": {"N": "1"}}}`,
+	} {
+		reply = broken
+		if _, _, err := store.Read(ctx); err == nil {
+			t.Errorf("%s should be an error, not a missing document", broken)
+		}
+	}
+	reply = `{"__type": "AccessDeniedException"}`
+	if Save(s) == nil {
+		t.Error("a denied write is an error")
+	}
+}
+
+func TestAnUnusableAWSConfigurationIsAnError(t *testing.T) {
+	fakeAWS(t, func(http.ResponseWriter, *http.Request) { t.Error("nothing should be asked") })
+	t.Setenv("AWS_PROFILE", "missing")
+	if _, err := DefaultStore(); err == nil {
+		t.Error("a profile that does not exist is an error")
 	}
 }

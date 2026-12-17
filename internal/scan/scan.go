@@ -4,6 +4,7 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -84,7 +85,9 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	log.Info(fmt.Sprintf("scanned %d repositories, %d finding(s), email %s",
 		len(repos), len(triaged.Findings), outcome.Status))
 	if outcome.Status != "skipped" {
-		state.Save(reconciled.State)
+		if err := state.Save(reconciled.State); err != nil && !errors.Is(err, state.ErrNoStore) {
+			return result, fmt.Errorf("could not save state, so the next run will repeat this one's news: %w", err)
+		}
 	}
 	return result, nil
 }
