@@ -1,4 +1,5 @@
 SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
 TF_DIR := terraform
 ENV ?= dev
 

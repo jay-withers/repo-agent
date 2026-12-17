@@ -14,6 +14,7 @@ import (
 )
 
 type resend struct {
+	body   string
 	status int
 	sent   map[string]any
 	auth   string
@@ -26,8 +27,12 @@ func (r *resend) RoundTrip(req *http.Request) (*http.Response, error) {
 	if code == 0 {
 		code = 200
 	}
+	body := r.body
+	if body == "" {
+		body = `{"id": "re_1"}`
+	}
 	return &http.Response{StatusCode: code, Header: http.Header{},
-		Body: io.NopCloser(bytes.NewReader([]byte(`{"id": "re_1"}`)))}, nil
+		Body: io.NopCloser(bytes.NewReader([]byte(body)))}, nil
 }
 
 func isolate(t *testing.T, to string) {
@@ -99,5 +104,14 @@ func TestMissingKeyOrBrokenParameterStoreFails(t *testing.T) {
 	}
 	if _, err := Send(&http.Client{Transport: &resend{}}, "s", "h", "t"); err == nil {
 		t.Error("a broken Parameter Store is an error, not a skipped or failed send")
+	}
+}
+
+func TestARefusalThatQuotesAnAddressIsRedacted(t *testing.T) {
+	isolate(t, "a@example.com")
+	r := &resend{status: 403, body: `{"message": "You can only send to your own address (a@example.com)."}`}
+	got, _ := Send(&http.Client{Transport: r}, "s", "h", "t")
+	if got.Status != "failed" || strings.Contains(got.Error, "a@example.com") || !strings.Contains(got.Error, "(<address>)") {
+		t.Errorf("got %+v", got)
 	}
 }

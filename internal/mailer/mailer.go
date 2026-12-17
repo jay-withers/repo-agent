@@ -5,6 +5,7 @@ package mailer
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/jay-withers/repo-agent/internal/fetch"
@@ -25,6 +26,8 @@ type Result struct {
 	Error      string
 }
 
+var address = regexp.MustCompile(`[^\s"'()<>@]+@[^\s"'()<>@]+`)
+
 // Send is "skipped" when no DIGEST-EMAIL-TO is configured.
 func Send(client *http.Client, subject, html, text string) (Result, error) {
 	recipient, err := settings.OptionalSecret("DIGEST-EMAIL-TO")
@@ -42,8 +45,8 @@ func Send(client *http.Client, subject, html, text string) (Result, error) {
 		}
 	}
 	// Resend's 422 names the address, not the character; log neither address.
-	for n, address := range addresses {
-		for _, r := range address {
+	for n, to := range addresses {
+		for _, r := range to {
 			if r > 0x7f {
 				detail := fmt.Sprintf("recipient %d of %d contains U+%04X", n+1, len(addresses), r)
 				log.Warn("DIGEST-EMAIL-TO is not plain ASCII: " + detail)
@@ -63,8 +66,9 @@ func Send(client *http.Client, subject, html, text string) (Result, error) {
 		"text":    text,
 	}, map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json"})
 	if err != nil {
-		log.Warn(fmt.Sprintf("digest email failed: %s", err))
-		detail, _ := pyfmt.Truncate(err.Error(), 500)
+		// Resend's reply can quote an address, and this reaches logs and the failure email.
+		detail, _ := pyfmt.Truncate(address.ReplaceAllString(err.Error(), "<address>"), 500)
+		log.Warn("digest email failed: " + detail)
 		return Result{Status: "failed", Error: detail}, nil
 	}
 	return Result{Status: "sent", ProviderID: jv.Str(jv.Obj(raw), "id")}, nil

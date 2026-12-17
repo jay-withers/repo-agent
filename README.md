@@ -176,6 +176,7 @@ optionally an expiry:
 
 ```bash
 make state                      # what it remembers, including suppressions
+export STATE_TABLE=repoagent-dev-state AWS_REGION=eu-west-2
 go run ./cmd/repoagent suppress a1b2c3d4e5f6 \
   --reason "deliberate teaching repo" --until 2026-12-01
 go run ./cmd/repoagent unsuppress a1b2c3d4e5f6

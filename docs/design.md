@@ -57,7 +57,8 @@ a weekly job with no web pages needs nothing more. The plan is
 
 - **A zip, not a container image**, so there is no registry to pay for. The
   function is arm64, on `provided.al2023`.
-- **DynamoDB and Parameter Store**, not S3 and Secrets Manager.
+- **DynamoDB and Parameter Store**, not S3 and Secrets Manager. Point-in-time
+  recovery can undo a bad overwrite for 35 days.
 - **AWS-managed keys.** Each customer-managed key costs $1 a month, so checkov's
   rules asking for them are skipped inline.
 - **No reserved concurrency.** A new account's quota is too low to allow any.
@@ -69,7 +70,8 @@ so a test from the console never sends an email. A warm container drops its
 cached settings, secrets and GitHub token first.
 
 **No retries** (`maximum_retry_attempts = 0`): see [History](#history). A failed
-or timed-out run goes to an SNS topic that emails.
+or timed-out run goes to an SNS topic that emails, and so does a schedule that
+couldn't start one. The schedule doesn't retry either.
 
 ## The two-repo split
 

@@ -23,6 +23,7 @@ No modules.
 | Name | Type |
 | ---- | ---- |
 | [aws_cloudwatch_log_group.scan](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_group) | resource |
+| [aws_cloudwatch_metric_alarm.schedule](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_dynamodb_table.state](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table) | resource |
 | [aws_iam_role.function](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_role) | resource |
 | [aws_iam_role.schedule](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_role) | resource |

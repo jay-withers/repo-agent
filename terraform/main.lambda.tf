@@ -68,5 +68,10 @@ resource "aws_scheduler_schedule" "scan" {
     arn      = aws_lambda_function.scan.arn
     role_arn = aws_iam_role.schedule.arn
     input    = jsonencode({ command = "scan" })
+
+    # As above: an invoke that timed out may still have run.
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
   }
 }
