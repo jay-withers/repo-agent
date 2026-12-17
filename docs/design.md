@@ -52,8 +52,8 @@ something, and they would find out next Monday.
 
 repo-agent ran as an Azure Container Apps job until December 2026, when that
 subscription ended. It went to Lambda because the user wanted to learn AWS, and
-a weekly job with no web pages needs nothing more. The plan is factory's
-`docs/plans/aws-learning.md`. Every choice below is the free or near-free one:
+a weekly job with no web pages needs nothing more. The plan is
+[in factory](https://github.com/jay-withers/factory/blob/main/docs/plans/aws-learning.md). Every choice below is the free or near-free one:
 
 - **A zip, not a container image**, so there is no registry to pay for. The
   function is arm64, on `provided.al2023`.
@@ -423,7 +423,8 @@ exits 1, so a run before the first deploy fails loudly.
 ## Terraform conventions
 
 **The AWS provider is pinned exactly, to a release from before HashiCorp's
-December 2026 breach** (factory's `docs/delivery.md`). Its hashes matched four
+December 2026 breach** ([delivery.md](https://github.com/jay-withers/factory/blob/main/docs/delivery.md)
+in factory). Its hashes matched four
 unrelated public lock files committed before it. Don't raise it until that
 freeze lifts.
 
