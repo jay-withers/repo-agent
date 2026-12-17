@@ -35,10 +35,13 @@ import (
 type memStore struct {
 	data    []byte
 	fail    bool
+	readErr error
 	written []byte
 }
 
-func (m *memStore) Read(context.Context) ([]byte, bool, error) { return m.data, m.data != nil, nil }
+func (m *memStore) Read(context.Context) ([]byte, bool, error) {
+	return m.data, m.data != nil, m.readErr
+}
 func (m *memStore) Write(_ context.Context, d []byte) error {
 	if m.fail {
 		return errors.New("denied")
@@ -72,7 +75,7 @@ func runCLIWith(stdin string, argv ...string) (int, string, string) {
 func TestUsageErrorsExitTwo(t *testing.T) {
 	for _, argv := range [][]string{
 		{}, {"bogus"}, {"suppress", "abc"}, {"suppress", "--reason"}, {"suppress", "--colour", "x"},
-		{"unsuppress"}, {"scan", "extra"}, {"state", "-x"}, {"restore", "state.json"},
+		{"unsuppress"}, {"scan", "extra"}, {"state", "-x"}, {"restore", "state.json"}, {"restore", "--reason", "x"}, {"state", "--force"},
 	} {
 		if code, _, errs := runCLI(argv...); code != 2 || !strings.Contains(errs, "repoagent: error:") {
 			t.Errorf("%v: exit %d, %q", argv, code, errs)
@@ -227,8 +230,56 @@ func TestRestoreRefusesADocumentWithNothingToRestore(t *testing.T) {
 	if code, out, _ := runCLIWith(savedState, "restore"); code != 1 || !strings.Contains(out, "nothing was restored: denied") {
 		t.Errorf("a failed save: exit %d: %s", code, out)
 	}
-	if err := restore(iotest.ErrReader(errors.New("broken pipe"))); err == nil {
+	if err := restore(iotest.ErrReader(errors.New("broken pipe")), false); err == nil {
 		t.Error("unreadable stdin is an error")
+	}
+}
+
+func TestRestoreReplacesExistingStateOnlyWhenForced(t *testing.T) {
+	for name, store := range map[string]*memStore{
+		"existing":   {data: []byte(`{"findings": {}}`)},
+		"unreadable": {data: []byte("{")},
+		"read error": {readErr: errors.New("AccessDeniedException")},
+	} {
+		isolate(t, store)
+		if code, out, _ := runCLIWith(savedState, "restore"); code != 1 || store.written != nil || !strings.Contains(out, "--force") {
+			t.Errorf("%s: exit %d, wrote %s: %s", name, code, store.written, out)
+		}
+		if code, out, _ := runCLIWith("{}", "restore", "--force"); code != 1 || store.written != nil {
+			t.Errorf("%s: --force still needs something to restore: exit %d: %s", name, code, out)
+		}
+		if code, out, _ := runCLIWith(savedState, "restore", "--force"); code != 0 || store.written == nil {
+			t.Errorf("%s: forced: exit %d: %s", name, code, out)
+		}
+	}
+}
+
+func TestStateThatCannotBeReadIsNeverOverwritten(t *testing.T) {
+	for name, store := range map[string]*memStore{
+		"read error": {readErr: errors.New("AccessDeniedException")},
+		"unreadable": {data: []byte("{")},
+	} {
+		isolate(t, store)
+		for _, argv := range [][]string{{"suppress", "abc", "--reason", "known"}, {"unsuppress", "abc"}, {"state"}} {
+			code, out, _ := runCLI(argv...)
+			if code != 1 || store.written != nil || !strings.Contains(out, "could not read the state document") {
+				t.Errorf("%s: %v: exit %d, wrote %s: %s", name, argv, code, store.written, out)
+			}
+		}
+	}
+}
+
+func TestSelfcheckFailsWhenTheStateCannotBeRead(t *testing.T) {
+	store := &memStore{}
+	lambdaEstate(t, store)
+	if err := selfcheck(); err != nil {
+		t.Errorf("no state yet is fine: %v", err)
+	}
+	store.readErr = errors.New("AccessDeniedException")
+	var out bytes.Buffer
+	slog.SetDefault(slog.New(logging.NewHandler(&out, "INFO", "repoagent")))
+	if err := selfcheck(); err == nil || !strings.Contains(out.String(), "FAIL storage: AccessDeniedException") {
+		t.Errorf("%v: %s", err, out.String())
 	}
 }
 
@@ -242,14 +293,18 @@ func useTransport(t *testing.T, rt http.RoundTripper) {
 // fakeEstate is an App installed on no repositories, and a mail provider.
 type fakeEstate struct {
 	tokens, emails int
+	refuseEmail    bool
 	appID          string
 }
 
 func (f *fakeEstate) RoundTrip(req *http.Request) (*http.Response, error) {
-	body := any(map[string]any{"data": map[string]any{}})
+	status, body := 200, any(map[string]any{"data": map[string]any{}})
 	switch {
 	case req.URL.Host == "api.resend.com":
 		f.emails++
+		if f.refuseEmail {
+			status = 422
+		}
 		body = map[string]any{"id": "re_1"}
 	case strings.HasSuffix(req.URL.Path, "/access_tokens"):
 		f.tokens++
@@ -266,7 +321,7 @@ func (f *fakeEstate) RoundTrip(req *http.Request) (*http.Response, error) {
 		body = map[string]any{"total_count": 0, "repositories": []any{}}
 	}
 	data, _ := json.Marshal(body)
-	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
 }
 
 func lambdaEstate(t *testing.T, store state.Store) *fakeEstate {
@@ -319,6 +374,21 @@ func TestAFailureFailsTheInvocation(t *testing.T) {
 		if err := invoke(t, payload); err == nil {
 			t.Errorf("%s: no App id must fail the invocation", payload)
 		}
+	}
+}
+
+func TestARefusedEmailFailsTheScan(t *testing.T) {
+	store := &memStore{}
+	estate := lambdaEstate(t, store)
+	estate.refuseEmail = true
+	if err := invoke(t, `{"command": "scan"}`); err == nil {
+		t.Error("the invocation must fail")
+	}
+	if code, out, _ := runCLI("scan"); code != 1 || !strings.Contains(out, "repoagent scan failed: the digest email was not sent") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	if estate.emails != 2 || store.written != nil {
+		t.Errorf("%d emails, state %s", estate.emails, store.written)
 	}
 }
 

@@ -91,11 +91,12 @@ func testKey(t *testing.T) string {
 type memStore struct {
 	prior    []byte
 	saved    []byte
+	readErr  error
 	writeErr error
 }
 
 func (m *memStore) Read(context.Context) ([]byte, bool, error) {
-	return m.prior, m.prior != nil, nil
+	return m.prior, m.prior != nil, m.readErr
 }
 
 func (m *memStore) Write(_ context.Context, data []byte) error {

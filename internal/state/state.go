@@ -1,6 +1,6 @@
 // Package state is one JSON document in a DynamoDB item, read whole at the start of a
-// run and written whole at the end. Absent state is not an error: every reason
-// for failing to read it degrades to "everything looks new".
+// run and written whole at the end. Absent state is not an error, but state
+// that can't be read is.
 package state
 
 import (
@@ -307,31 +307,36 @@ func (t tableStore) Write(ctx context.Context, data []byte) error {
 	return err
 }
 
-// Load never fails: every reason for not reading it means the same to the caller.
-func Load() State {
+func read() ([]byte, bool, error) {
 	store, err := DefaultStore()
-	if err != nil {
-		log.Warn(fmt.Sprintf("could not read state, treating every finding as new: %s", err))
-		return Empty()
-	}
-	if store == nil {
-		return Empty()
+	if err != nil || store == nil {
+		return nil, false, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	data, found, err := store.Read(ctx)
-	switch {
-	case err != nil:
-		log.Warn(fmt.Sprintf("could not read state, treating every finding as new: %s", err))
-		return Empty()
-	case !found:
+	return store.Read(ctx)
+}
+
+// Exists is whether the store holds a document, readable or not.
+func Exists() (bool, error) {
+	_, found, err := read()
+	return found, err
+}
+
+// Load is empty, without an error, when history is off or nothing is saved yet.
+// After an error the stored document may be intact: never Save over it.
+func Load() (State, error) {
+	data, found, err := read()
+	if err != nil {
+		return Empty(), err
+	}
+	if !found {
 		log.Info("no state document yet; every finding will report as new")
-		return Empty()
+		return Empty(), nil
 	}
 	s, err := FromJSON(data)
 	if err != nil {
-		log.Warn(fmt.Sprintf("state document is unreadable, ignoring it: %s", err))
-		return Empty()
+		return Empty(), fmt.Errorf("the state document is unreadable: %w", err)
 	}
 	last := "never"
 	if s.LastRun != nil && *s.LastRun != "" {
@@ -339,7 +344,7 @@ func Load() State {
 	}
 	log.Info(fmt.Sprintf("state: %d known finding(s), %d suppression(s), last run %s",
 		len(s.Findings), len(s.Suppressed), last))
-	return s
+	return s, nil
 }
 
 // ErrNoStore is Save's answer when history is switched off.

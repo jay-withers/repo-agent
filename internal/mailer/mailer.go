@@ -1,6 +1,5 @@
-// Package mailer sends the digest through Resend. A provider failure is an
-// outcome, not an error: it should not fail a successful scan. The recipient is
-// never logged or returned.
+// Package mailer sends the digest through Resend. A provider failure is the
+// "failed" outcome, not an error. The recipient is never logged or returned.
 package mailer
 
 import (

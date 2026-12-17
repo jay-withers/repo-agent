@@ -68,15 +68,52 @@ func TestAScanWithNoStoreConfiguredSucceeds(t *testing.T) {
 	}
 }
 
-func TestAnEmailTheProviderRefusesSavesNothing(t *testing.T) {
+func TestAnEmailTheProviderRefusesFailsTheRunAndSavesNothing(t *testing.T) {
 	fx := loadFixture(t, "full")
 	store := setupScenario(t, fx)
 	got := &captured{emailStatus: 422}
-	if _, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true); err != nil {
-		t.Errorf("a provider failure does not fail the scan: %v", err)
+	if _, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true); err == nil || !strings.Contains(err.Error(), "422") {
+		t.Errorf("got %v", err)
 	}
 	if got.email == nil || store.saved != nil {
 		t.Error("findings were recorded as seen in a digest nobody received")
+	}
+}
+
+func TestAScanWithNoRecipientConfiguredSucceedsAndSavesNothing(t *testing.T) {
+	fx := loadFixture(t, "full")
+	fx.EmailTo = nil
+	store := setupScenario(t, fx)
+	got := &captured{}
+	if _, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true); err != nil || got.email != nil || store.saved != nil {
+		t.Errorf("got %v, email %v, state %s", err, got.email, store.saved)
+	}
+}
+
+func TestStateThatCannotBeReadStopsTheScanBeforeTheEmail(t *testing.T) {
+	for name, breakIt := range map[string]func(*memStore){
+		"read error": func(m *memStore) { m.readErr = errors.New("AccessDeniedException") },
+		"unreadable": func(m *memStore) { m.prior = []byte("{") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := loadFixture(t, "full")
+			store := setupScenario(t, fx)
+			breakIt(store)
+			got := &captured{}
+			client := &http.Client{Transport: transport{t: t, fx: fx, got: got}}
+			if _, err := Run(client, true); err == nil || got.email != nil || store.saved != nil {
+				t.Errorf("scan: %v, email sent %v, state %s", err, got.email != nil, store.saved)
+			}
+			result, err := Run(client, false)
+			if err != nil || len(result.Findings) == 0 {
+				t.Fatalf("render: %v, %d findings", err, len(result.Findings))
+			}
+			for _, f := range result.Findings {
+				if !f.IsNew {
+					t.Errorf("render: %s is not new", f.Title)
+				}
+			}
+		})
 	}
 }
 

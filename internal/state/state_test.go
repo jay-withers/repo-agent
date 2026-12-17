@@ -135,25 +135,33 @@ func useStore(t *testing.T, s Store, err error) {
 	DefaultStore = func() (Store, error) { return s, err }
 }
 
-func TestLoadNeverFails(t *testing.T) {
-	cases := map[string]Store{
-		"missing":    &fakeStore{},
-		"read error": &fakeStore{readErr: errors.New("403")},
-		"unreadable": &fakeStore{data: []byte("{"), found: true},
-	}
-	for name, store := range cases {
-		useStore(t, store, nil)
-		if s := Load(); len(s.Findings) != 0 {
-			t.Errorf("%s: %+v", name, s)
+func TestLoadTellsAbsentStateFromUnreadableState(t *testing.T) {
+	denied := errors.New("denied")
+	for name, tc := range map[string]struct {
+		store    Store
+		storeErr error
+		fails    bool
+		exists   bool
+	}{
+		"history off":  {},
+		"missing":      {store: &fakeStore{}},
+		"read error":   {store: &fakeStore{readErr: denied}, fails: true},
+		"unreadable":   {store: &fakeStore{data: []byte("{"), found: true}, fails: true, exists: true},
+		"broken store": {storeErr: denied, fails: true},
+	} {
+		useStore(t, tc.store, tc.storeErr)
+		s, err := Load()
+		if (err != nil) != tc.fails || s.Findings == nil || len(s.Findings) != 0 {
+			t.Errorf("%s: %+v %v", name, s, err)
+		}
+		exists, err := Exists()
+		if exists != tc.exists || (err != nil) != (tc.fails && !tc.exists) {
+			t.Errorf("%s: exists %v %v", name, exists, err)
 		}
 	}
-	useStore(t, nil, errors.New("no credential"))
-	if s := Load(); s.Findings == nil {
-		t.Error("an empty state, never nil maps")
-	}
 	useStore(t, &fakeStore{data: []byte(`{"findings": {"a": {"first_seen": "2026-01-01"}}}`), found: true}, nil)
-	if s := Load(); len(s.Findings) != 1 {
-		t.Errorf("got %+v", s)
+	if s, err := Load(); err != nil || len(s.Findings) != 1 {
+		t.Errorf("got %+v %v", s, err)
 	}
 }
 
@@ -272,8 +280,8 @@ func TestTheStateIsOneItemInTheTable(t *testing.T) {
 	if err := json.Unmarshal(item, &saved); err != nil || saved["id"]["S"] != "state" || saved["document"]["S"] != s.ToJSON() {
 		t.Errorf("item %s: %v", item, err)
 	}
-	if got := Load(); got.Findings["a"] != s.Findings["a"] {
-		t.Errorf("loaded %+v", got)
+	if got, err := Load(); err != nil || got.Findings["a"] != s.Findings["a"] {
+		t.Errorf("loaded %+v %v", got, err)
 	}
 
 	for _, broken := range []string{

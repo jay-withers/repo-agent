@@ -84,6 +84,8 @@ const usage = `usage: repoagent {scan,render,state,suppress,unsuppress,restore,s
   unsuppress  start reporting a finding again
               repoagent unsuppress FINDING_ID
   restore     replace what the scan remembers with a state document from stdin
+              repoagent restore [--force] < state.json
+              --force replaces state the table already holds
   selfcheck   check settings, secrets and storage as a job would, doing nothing
 `
 
@@ -92,6 +94,7 @@ type args struct {
 	findingID string
 	reason    *string
 	until     *string
+	force     bool
 }
 
 // parse accepts options before or after the positional, as argparse did. Usage errors exit 2.
@@ -113,6 +116,10 @@ func parse(argv []string) (args, error) {
 		arg := rest[i]
 		if arg == "-h" || arg == "--help" {
 			return args{command: "help"}, nil
+		}
+		if arg == "--force" && a.command == "restore" {
+			a.force = true
+			continue
 		}
 		if !strings.HasPrefix(arg, "--") || a.command != "suppress" {
 			if strings.HasPrefix(arg, "-") {
@@ -185,7 +192,7 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "state", "suppress", "unsuppress":
 		return stateCommand(a, stdout)
 	case "restore":
-		if err := restore(stdin); err != nil {
+		if err := restore(stdin, a.force); err != nil {
 			stateLog.Errorf("nothing was restored: %s", err)
 			return 1
 		}
@@ -209,7 +216,11 @@ func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 // stateCommand reports failure: a silent no-op would leave someone believing they had suppressed a finding.
 func stateCommand(a args, stdout io.Writer) int {
-	store := state.Load()
+	store, err := state.Load()
+	if err != nil {
+		stateLog.Errorf("could not read the state document; nothing was changed: %s", err)
+		return 1
+	}
 	if a.command == "state" {
 		_, _ = fmt.Fprintln(stdout, store.ToJSON())
 		return 0
@@ -246,7 +257,7 @@ func stateCommand(a args, stdout io.Writer) int {
 }
 
 // restore refuses a document with nothing in it: FromJSON reads `{}` without complaint.
-func restore(stdin io.Reader) error {
+func restore(stdin io.Reader, force bool) error {
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		return err
@@ -257,6 +268,15 @@ func restore(stdin io.Reader) error {
 	}
 	if len(doc.Findings)+len(doc.Suppressed) == 0 {
 		return errors.New("the document on stdin has no findings or suppressions")
+	}
+	if !force {
+		exists, err := state.Exists()
+		if err != nil {
+			return fmt.Errorf("could not check for existing state (--force skips the check): %w", err)
+		}
+		if exists {
+			return errors.New("the table already holds state; --force replaces it")
+		}
 	}
 	if err := state.Save(doc); err != nil {
 		return err
@@ -296,8 +316,7 @@ func selfChecks() []selfCheck {
 	return append(checks,
 		// A real call: the App's key, its installation and GitHub all work.
 		selfCheck{"github app token", func() error { _, err := github.Token(fetch.NewClient()); return err }},
-		// Load degrades to empty on purpose, so this proves the call path.
-		selfCheck{"storage", func() error { state.Load(); return nil }},
+		selfCheck{"storage", func() error { _, err := state.Load(); return err }},
 	)
 }
 

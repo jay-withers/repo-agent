@@ -43,7 +43,13 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	}
 	found := findings(repos)
 
-	prior := state.Load()
+	prior, err := state.Load()
+	if err != nil {
+		if sendEmail {
+			return model.ScanResult{}, fmt.Errorf("could not read state: %w", err)
+		}
+		log.Warn(fmt.Sprintf("could not read state, treating every finding as new: %s", err))
+	}
 	reconciled := state.Reconcile(prior, found, unknowable(repos), model.Now())
 	log.Info(fmt.Sprintf("%d finding(s): %d new, %d resolved, %d suppressed",
 		len(reconciled.Findings), len(reconciled.New()), len(reconciled.Resolved), len(reconciled.Suppressed)))
@@ -84,10 +90,14 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	}
 	log.Info(fmt.Sprintf("scanned %d repositories, %d finding(s), email %s",
 		len(repos), len(triaged.Findings), outcome.Status))
-	if outcome.Status == "sent" {
-		if err := state.Save(reconciled.State); err != nil && !errors.Is(err, state.ErrNoStore) {
-			return result, fmt.Errorf("could not save state, so the next run will repeat this one's news: %w", err)
-		}
+	switch outcome.Status {
+	case "skipped":
+		return result, nil
+	case "failed":
+		return result, fmt.Errorf("the digest email was not sent: %s", outcome.Error)
+	}
+	if err := state.Save(reconciled.State); err != nil && !errors.Is(err, state.ErrNoStore) {
+		return result, fmt.Errorf("could not save state, so the next run will repeat this one's news: %w", err)
 	}
 	return result, nil
 }
