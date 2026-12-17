@@ -1,5 +1,5 @@
 variable "project_name" {
-  description = "Project name included in every resource name. Lowercase only (container app jobs reject uppercase), and short enough that `caj-<project>-<env>-scan` fits the 32 characters container app jobs allow — the name is cut silently rather than refused (locals.naming.tf). Changing this is also how to resolve a clash on the globally unique Key Vault name."
+  description = "Project name included in every resource name. aws-landingzone's deploy role is scoped to it."
   type        = string
   default     = "repoagent"
 
@@ -9,25 +9,11 @@ variable "project_name" {
   }
 }
 
-# --- the shared platform ------------------------------------------------------
-#
-# Resolved by name rather than from the platform's Terraform state. These
-# defaults match jay-withers/azure-container-apps at its own defaults; run
-# `make outputs` there to confirm.
-
-variable "platform_resource_group_name" {
-  description = "Resource group holding the shared Container Apps environment."
+variable "region" {
+  description = "AWS region."
   type        = string
-  default     = "rg-platform-dev"
+  default     = "eu-west-2"
 }
-
-variable "platform_environment_name" {
-  description = "Name of the shared Container Apps environment this job runs on."
-  type        = string
-  default     = "cae-platform-dev"
-}
-
-# --- this project -------------------------------------------------------------
 
 variable "tags" {
   description = "Tags applied to all resources, merged with (and taking precedence over) the default tags (`environment`, `managed-by`)."
@@ -35,8 +21,8 @@ variable "tags" {
   default     = {}
 }
 
-variable "scan_cron_expression" {
-  description = "When the scan runs, in UTC. Five fields, no seconds field, so the wall-clock time shifts with British Summer Time. Sunday evening by default, so the digest is waiting on Monday morning but is measured after a full week of Renovate merges rather than an hour into Monday's burst."
+variable "scan_schedule" {
+  description = "When the scan runs, as an EventBridge Scheduler expression in UTC. Sunday evening, so the digest is waiting on Monday morning but is measured after a full week of Renovate runs. `BacklogMinAgeDays` and `BlockedPRDays` are coupled to it."
   type        = string
-  default     = "0 18 * * 0"
+  default     = "cron(0 18 ? * SUN *)"
 }

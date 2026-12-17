@@ -5,15 +5,14 @@
 
 | Name | Version |
 | ---- | ------- |
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9 |
-| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | ~> 5.0 |
-| <a name="requirement_random"></a> [random](#requirement\_random) | ~> 3.0 |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | 6.74.0 |
 
 ## Providers
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | ~> 5.0 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.74.0 |
 
 ## Modules
 
@@ -23,38 +22,39 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
-| [azurerm_container_app_job.scan](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/container_app_job) | resource |
-| [azurerm_key_vault.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/key_vault) | resource |
-| [azurerm_role_assignment.deployer_secrets_officer](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
-| [azurerm_role_assignment.deployer_state_contributor](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
-| [azurerm_role_assignment.identity_secrets_user](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
-| [azurerm_role_assignment.identity_state_contributor](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
-| [azurerm_storage_account.state](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_account) | resource |
-| [azurerm_storage_container.state](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_container) | resource |
-| [azurerm_user_assigned_identity.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/user_assigned_identity) | resource |
-| [azurerm_client_config.current](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/client_config) | data source |
-| [azurerm_container_app_environment.platform](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/container_app_environment) | data source |
-| [azurerm_resource_group.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/data-sources/resource_group) | data source |
+| [aws_cloudwatch_log_group.scan](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/cloudwatch_log_group) | resource |
+| [aws_dynamodb_table.state](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/dynamodb_table) | resource |
+| [aws_iam_role.function](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_role) | resource |
+| [aws_iam_role.schedule](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_role) | resource |
+| [aws_iam_role_policy.function](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy.schedule](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/iam_role_policy) | resource |
+| [aws_lambda_function.scan](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lambda_function) | resource |
+| [aws_lambda_function_event_invoke_config.scan](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/lambda_function_event_invoke_config) | resource |
+| [aws_scheduler_schedule.scan](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/scheduler_schedule) | resource |
+| [aws_sns_topic.failures](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sns_topic) | resource |
+| [aws_sns_topic_subscription.email](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/sns_topic_subscription) | resource |
+| [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/caller_identity) | data source |
+| [aws_iam_policy_document.function](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/iam_policy_document) | data source |
+| [aws_iam_policy_document.function_trust](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/iam_policy_document) | data source |
+| [aws_iam_policy_document.schedule](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/iam_policy_document) | data source |
+| [aws_iam_policy_document.schedule_trust](https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/data-sources/iam_policy_document) | data source |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment. Drives resource naming, and selects which shared platform environment this project deploys onto. | `string` | n/a | yes |
-| <a name="input_key_vault_administrator_object_ids"></a> [key\_vault\_administrator\_object\_ids](#input\_key\_vault\_administrator\_object\_ids) | Entra object IDs granted `Key Vault Secrets Officer` (to populate secret values) and `Storage Blob Data Contributor` on the state container. Listed explicitly rather than taken from whoever runs `terraform apply`, because cd-terraform applies as the pipeline identity. Not committed: CI reads it from the TF\_VAR\_KEY\_VAULT\_ADMINISTRATOR\_OBJECT\_IDS variable github-repos sets on the `dev` environment; a local plan needs TF\_VAR\_key\_vault\_administrator\_object\_ids exported. | `list(string)` | n/a | yes |
-| <a name="input_platform_environment_name"></a> [platform\_environment\_name](#input\_platform\_environment\_name) | Name of the shared Container Apps environment this job runs on. | `string` | `"cae-platform-dev"` | no |
-| <a name="input_platform_resource_group_name"></a> [platform\_resource\_group\_name](#input\_platform\_resource\_group\_name) | Resource group holding the shared Container Apps environment. | `string` | `"rg-platform-dev"` | no |
-| <a name="input_project_name"></a> [project\_name](#input\_project\_name) | Project name included in every resource name. Lowercase only (container app jobs reject uppercase), and short enough that `caj-<project>-<env>-scan` fits the 32 characters container app jobs allow — the name is cut silently rather than refused (locals.naming.tf). Changing this is also how to resolve a clash on the globally unique Key Vault name. | `string` | `"repoagent"` | no |
-| <a name="input_scan_cron_expression"></a> [scan\_cron\_expression](#input\_scan\_cron\_expression) | When the scan runs, in UTC. Five fields, no seconds field, so the wall-clock time shifts with British Summer Time. Sunday evening by default, so the digest is waiting on Monday morning but is measured after a full week of Renovate merges rather than an hour into Monday's burst. | `string` | `"0 18 * * 0"` | no |
+| <a name="input_alert_email_address"></a> [alert\_email\_address](#input\_alert\_email\_address) | Where a failed run is emailed. From TF\_VAR\_alert\_email\_address (a GitHub environment variable in CI), never a committed tfvars: this repository is public. | `string` | n/a | yes |
+| <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment. Drives resource naming. | `string` | n/a | yes |
+| <a name="input_project_name"></a> [project\_name](#input\_project\_name) | Project name included in every resource name. aws-landingzone's deploy role is scoped to it. | `string` | `"repoagent"` | no |
+| <a name="input_region"></a> [region](#input\_region) | AWS region. | `string` | `"eu-west-2"` | no |
+| <a name="input_scan_schedule"></a> [scan\_schedule](#input\_scan\_schedule) | When the scan runs, as an EventBridge Scheduler expression in UTC. Sunday evening, so the digest is waiting on Monday morning but is measured after a full week of Renovate runs. `BacklogMinAgeDays` and `BlockedPRDays` are coupled to it. | `string` | `"cron(0 18 ? * SUN *)"` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags applied to all resources, merged with (and taking precedence over) the default tags (`environment`, `managed-by`). | `map(string)` | `{}` | no |
 
 ## Outputs
 
 | Name | Description |
 | ---- | ----------- |
-| <a name="output_identity_client_id"></a> [identity\_client\_id](#output\_identity\_client\_id) | Client ID of the workload identity, which the container receives as `AZURE_CLIENT_ID` and uses to read Key Vault. |
-| <a name="output_key_vault_name"></a> [key\_vault\_name](#output\_key\_vault\_name) | Key Vault name, for populating secret values with `az keyvault secret set`. |
-| <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | This project's resource group. |
-| <a name="output_scan_job_name"></a> [scan\_job\_name](#output\_scan\_job\_name) | Name of the scan job, for `az containerapp job update` and `az containerapp job start`. |
-| <a name="output_state_container_url"></a> [state\_container\_url](#output\_state\_container\_url) | Blob container holding the scan's history, for `make deploy` and for `repoagent suppress` run locally. |
+| <a name="output_function_name"></a> [function\_name](#output\_function\_name) | The scan function. |
+| <a name="output_parameter_prefix"></a> [parameter\_prefix](#output\_parameter\_prefix) | Parameter Store path the secrets are read from. |
+| <a name="output_state_table"></a> [state\_table](#output\_state\_table) | DynamoDB table holding what the scan remembers between runs. |
 <!-- END_TF_DOCS -->

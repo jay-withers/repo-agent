@@ -1,32 +1,22 @@
 terraform {
-  required_version = ">= 1.9"
+  required_version = ">= 1.11"
 
   # Partial: anything not touching state must init with -backend=false, or this prompts.
-  backend "azurerm" {}
+  backend "s3" {}
 
   required_providers {
-    azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 5.0"
-    }
-    # Unused: it stays until the apply that drops the old naming module's random_string from state.
-    random = {
-      source  = "hashicorp/random"
-      version = "~> 3.0"
+    aws = {
+      source = "hashicorp/aws"
+      # Exact, from before HashiCorp's breach on 2026-12-05: factory's docs/delivery.md.
+      version = "6.74.0"
     }
   }
 }
 
-provider "azurerm" {
-  features {
-    resource_group {
-      prevent_deletion_if_contains_resources = false
-    }
+provider "aws" {
+  region = var.region
 
-    key_vault {
-      purge_soft_delete_on_destroy = true
-    }
+  default_tags {
+    tags = local.tags
   }
-
-  use_oidc = true
 }

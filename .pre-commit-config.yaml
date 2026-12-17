@@ -59,12 +59,6 @@ repos:
       - id: shellcheck
         args: [--external-sources]
 
-  - repo: https://github.com/hadolint/hadolint
-    rev: 362774a60f0f9bec4aabb7c6c367a7c40630ee00 # frozen: v2.16.1
-    hooks:
-      # From mise.toml, so linting needs no Docker daemon.
-      - id: hadolint
-
   - repo: local
     hooks:
       - id: check-tf-standards

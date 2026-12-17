@@ -11,10 +11,10 @@ jobs:
   tag:
     permissions:
       contents: write
-    uses: jay-withers/workflows/.github/workflows/release.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/release.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
 
-  # Diffed against the previous release tag, so an image change in a push that minted no version is
-  # still picked up. Keep the paths in step with ci-container-build.yml and the Dockerfile's COPYs.
+  # Diffed against the previous release tag, so a code change in a push that minted no version is
+  # still picked up.
   changes:
     needs: tag
     if: needs.tag.outputs.tag != ''
@@ -36,7 +36,7 @@ jobs:
           if [ -z "$prev_tag" ]; then
             echo "no previous release tag — publishing unconditionally"
             echo "apps=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$prev_tag"..HEAD -- cmd/ internal/ go.mod go.sum Dockerfile; then
+          elif git diff --quiet "$prev_tag"..HEAD -- cmd/ internal/ go.mod go.sum; then
             echo "apps=false" >> "$GITHUB_OUTPUT"
           else
             echo "apps=true" >> "$GITHUB_OUTPUT"
@@ -47,12 +47,9 @@ jobs:
     needs: [tag, changes]
     if: needs.tag.outputs.tag != '' && needs.changes.outputs.apps == 'true'
     permissions:
-      contents: read
-      packages: write
+      contents: write # cd-publish's release asset
       id-token: write # cd-publish's deploy job
-      attestations: write # cd-publish's provenance attestations
       issues: write # cd-publish's deploy-failed issue
-      security-events: write # cd-publish's Trivy upload
     uses: ./.github/workflows/cd-publish.yml
     with:
       version: ${{ needs.tag.outputs.tag }}

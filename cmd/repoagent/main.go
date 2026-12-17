@@ -32,7 +32,13 @@ var (
 	selfLog  = logging.Named("repoagent.selfcheck")
 )
 
+// version is the release, set by `make build`.
+var version string
+
 func main() {
+	if version != "" {
+		_ = os.Setenv("IMAGE_TAG", version)
+	}
 	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
 		lambda.Start(handle)
 		return

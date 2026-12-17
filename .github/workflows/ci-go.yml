@@ -12,7 +12,7 @@ permissions:
 jobs:
   # Not path filtered: a required check skipped by a path filter never reports.
   test:
-    uses: jay-withers/workflows/.github/workflows/go.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/go.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
     with:
       coverage: true
       # Both the total and the PR's changed lines must meet the floor.

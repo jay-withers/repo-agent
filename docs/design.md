@@ -1,15 +1,16 @@
 # Design notes
 
 State, infrastructure, secrets, the model's limits, the GitHub API, shared
-code, the image, the Go port, CI and deploys: the reasoning behind each decision, and
+code, the Go port, CI and deploys: the reasoning behind each decision, and
 the incidents that made it. Moved out of CLAUDE.md, which keeps the rules and
 links here.
 
 ## History
 
-One JSON document in a blob, read whole at the start of a run and written whole
-at the end — `internal/state`. A blob rather than a table because there is no query to
-serve, and a weekly job with `parallelism = 1` has no concurrent writer. Not
+One JSON document in one DynamoDB item, read whole at the start of a run and
+written whole at the end (`internal/state`). It isn't split into rows because
+there is no query to serve, and a weekly run has no concurrent writer. An item
+holds 400 KB; 45 findings take 8. Not
 Postgres: market-agent has one, this does not need one for a few hundred rows.
 
 It carries `{finding_id: {first_seen, repo, check, title}}` plus suppressions.
@@ -28,8 +29,13 @@ it is resolved no check produces it, so nothing else describes it.
   failed to send must not record its findings as seen, or the retry reports
   nothing as new. `render` never saves at all — otherwise `make run` twice would
   empty Monday's "new" section.
-- Absent state degrades to "everything is new" and never fails the run, the same
-  contract as triage.
+- **A missing document means "everything is new"; an unreadable one fails the
+  run before the email.** Carrying on would send a digest where everything is
+  new, then overwrite every suppression. Only `render`, which never saves,
+  degrades. If the document itself is broken, `repoagent restore --force`
+  replaces it.
+- **A save that fails after the email fails the run**, so the failure email
+  goes out. It must not be retried: that would send the digest twice.
 
 **Suppressions are decisions, so they are recorded with a reason** — `--reason`
 is required on `repoagent suppress`, not optional. An optional expiry exists
@@ -38,111 +44,75 @@ expiry *expires* rather than lasting for ever, since a typo that silently
 suppresses a finding permanently is the failure nobody notices. Expired and
 orphaned rules are dropped on each run.
 
-The operator commands (`state`, `suppress`, `unsuppress`) **report failure**,
-unlike the scan: a silent no-op would leave someone believing they had
-suppressed something, and they would find out next Monday.
+The operator commands (`state`, `suppress`, `unsuppress`, `restore`) **report
+failure** too: a silent no-op would leave someone believing they had suppressed
+something, and they would find out next Monday.
 
-**`STATE_CONTAINER_URL` lives in `common_env`, which is under
-`ignore_changes`** — so Terraform will never push it to a running job. `make
-deploy` sets it alongside `IMAGE_TAG` for exactly that reason. An existing job
-picks it up on the next deploy, not on apply.
+## The move to AWS
+
+repo-agent ran as an Azure Container Apps job until December 2026, when that
+subscription ended. It went to Lambda because the user wanted to learn AWS, and
+a weekly job with no web pages needs nothing more. The plan is factory's
+`docs/plans/aws-learning.md`. Every choice below is the free or near-free one:
+
+- **A zip, not a container image**, so there is no registry to pay for. The
+  function is arm64, on `provided.al2023`.
+- **DynamoDB and Parameter Store**, not S3 and Secrets Manager.
+- **AWS-managed keys.** Each customer-managed key costs $1 a month, so checkov's
+  rules asking for them are skipped inline.
+- **No reserved concurrency.** A new account's quota is too low to allow any.
+- **The 15-minute limit is Lambda's maximum.** The Azure job had the same one.
+
+**The same binary is the CLI and the handler.** With `AWS_LAMBDA_RUNTIME_API`
+set it handles `{"command":"scan"}`. An event with no command runs `selfcheck`,
+so a test from the console never sends an email. A warm container drops its
+cached settings, secrets and GitHub token first.
+
+**No retries** (`maximum_retry_attempts = 0`): see [History](#history). A failed
+or timed-out run goes to an SNS topic that emails.
 
 ## The two-repo split
 
-This repo owns its **Key Vault, managed identity and the job**. Its resource
-group is github-repos' (`create_resource_groups`), read here by data source.
-The Container Apps environment and Log Analytics workspace belong to
-[`jay-withers/azure-container-apps`](https://github.com/jay-withers/azure-container-apps)
-and are shared with every other project.
-
-It resolves them **by name through a data source**, never
-`terraform_remote_state` — no access to another repo's state, and the coupling
-stays a convention. Two consequences:
-
-- **A data source against a not-yet-applied platform fails at *plan* time.**
-  That is why this repo plans `dev` alone rather than a dev/stg/prd matrix, and
-  why there is only `backends/dev.hcl` and `environments/dev.tfvars`. Adding
-  stg/prd means the platform must exist there first.
-- **A job may live in a different resource group from its environment, but not
-  a different region.** github-repos therefore creates the resource group in
-  the environment's region, and jobs must set
-  `location` explicitly where container apps inherit it.
-
-This is the first tenant of that environment, so it is also the proof the split
-works. If Azure ever objects to the cross-resource-group attachment, the
-fallback is workloads in the platform resource group with this Key Vault
-unchanged.
-
-## The `command` decision — do not undo this
-
-**The job sets no `command`. The Dockerfile's `ENTRYPOINT` owns the executable
-name, and `args = ["scan"]` picks the subcommand.**
-
-market-agent took a full outage from the opposite arrangement in September 2026:
-`command = ["marketagent"]` sat under `lifecycle { ignore_changes }`, went stale
-when the console script was renamed, and every workload crash-looped on
-`exec: "investagent": executable file not found`. The Terraform had already been
-corrected; the ignore meant no apply ever pushed it, and the az-cli deploy path
-does not touch `command` at all. Two sources of truth for one string, only one
-of them versioned with the code that defines it.
-
-So:
-
-- No `command` argument. The entrypoint ships inside the image, atomically with
-  the code that defines the console script.
-- `args` is **not** under `ignore_changes`. It changes rarely, and a subcommand
-  that does not exist fails loudly with a usage error.
-- `ignore_changes` covers `image` and `env` only.
-
-`ignore_changes` takes the **whole `env` map** rather than `IMAGE_TAG`'s entry,
-because indexing into a map-driven `dynamic` block by position would silently
-shift if `common_env` gained or lost a key. The trade-off: changing any *other*
-value in `common_env` needs a `make deploy` to land on a running revision —
-`terraform plan` reports no diff even though the value it computes has moved.
+This repo owns its function, schedule, table, topic and their roles.
+[`jay-withers/aws-landingzone`](https://github.com/jay-withers/aws-landingzone)
+owns the state bucket, GitHub's OIDC trust and the role this repo's pipeline
+assumes. That role can touch only `repoagent-*` resources, can't delete the
+state table, and can create a role only with the `repoagent-boundary` policy on
+it, so a pipeline here can't give itself more access. A new AWS service or
+runtime action needs aws-landingzone changed first.
 
 ## Secrets
 
-Terraform owns the Key Vault and its RBAC but creates **no**
-`azurerm_key_vault_secret`, and wires in **no native Key Vault secret
-reference**. A revision carrying a reference hard-fails when the secret is
-absent, whereas runtime resolution through `settings.secret()` keeps `apply`
-independent of whether any secret exists yet. Do not "improve" this.
+Terraform creates **no** `aws_ssm_parameter`, because a value it sets lands in
+state. `make secrets` prompts for each one and passes it through stdin, never a
+command line. The function's role can read only its own path. Values are read at
+run time, so an apply doesn't depend on any secret existing. Do not "improve"
+this.
 
-`make secrets` prints the `az keyvault secret set` commands. The values are set
-out of band by whoever holds `Key Vault Secrets Officer`; the workload identity
-gets read-only `Key Vault Secrets User` on its own vault, which is already
-tightly scoped because the vault is per-project.
+**`settings.Secret()` reads the process environment, then `.env`, then Parameter
+Store** (`SSM_PARAMETER_PREFIX`). That is what makes `make run` work with no AWS
+at all, and it is why `.env.example` exists. Never commit a filled-in `.env`:
+`.gitignore` excludes `.env` and `.env.*` and lets the template through.
 
-**`settings.secret()` reads the process environment, then `.env`, then Key
-Vault.** That is what makes `make run` work with no Azure at all, and it is why
-`.env.example` exists. Never commit a filled-in `.env` — `.gitignore` excludes
-`.env` and `.env.*` and lets the template through.
+`internal/settings` is a port of jay-withers/appkit's rules, `.env` parser
+included (quoted values may span lines, which the App's private key does). For a
+secret an empty variable falls through to the next source; for a setting an
+explicitly empty variable wins. A required secret the store does not hold is an
+error, never an empty string.
 
-**The `.env` step is explicit.** In the Python, pydantic-settings loaded
-`.env` into the `Settings` class only, never into `os.environ`, so every
-secret written to `.env` was once silently ignored and fell through to Key
-Vault; jay-withers/appkit's `keyvault` fixed that by reading `.env` itself.
-`internal/settings` is a port of appkit's rules, `.env` parser included (quoted
-values may span lines, which the App's private key does): the environment,
-then `.env`, then Key Vault. For a secret an empty variable falls through to
-the next source; for a setting an explicitly empty variable wins. A required
-secret the vault does not hold is an error, never an empty string.
-
-Setting `KEY_VAULT_URI` in a local `.env` is a supported way to work: the secrets
-then resolve from the real vault through your own `az login`, and no private key
-is written to disk.
+Setting `SSM_PARAMETER_PREFIX` in a local `.env` is a supported way to work: the
+secrets then resolve through your own `aws login`, and no private key is written
+to disk.
 
 Secrets in use: `GITHUB-APP-ID`, `GITHUB-APP-PRIVATE-KEY`, `DIGEST-EMAIL-TO`,
 `RESEND-API-KEY`, `DEEPSEEK-API-KEY`.
 
 `DEEPSEEK-API-KEY` is read with `settings.OptionalSecret`, not `Secret`, so its
-absence switches triage off rather than failing the run — the same pattern as
-`DIGEST-EMAIL-TO`. That is what keeps `make run` working with no DeepSeek
-account, and it means adding the key needs no redeploy. **`DIGEST-EMAIL-TO` must be plain ASCII** — Resend rejects a
-`to` containing anything else with a 422, and market-agent lost a day's summary
-to a value pasted with curly quotes, which are invisible in
-`az keyvault secret show` output. Read the codepoints (`| cat -A`) when a send
-fails on the address.
+absence switches triage off rather than failing the run, as `DIGEST-EMAIL-TO`'s
+switches the email off. That keeps `make run` working with no DeepSeek account,
+and adding the key needs no redeploy. **`DIGEST-EMAIL-TO` must be plain ASCII**:
+Resend rejects a `to` containing anything else with a 422, and market-agent lost
+a day's summary to a value pasted with curly quotes.
 
 ## The checks, and what the model is allowed to do
 
@@ -311,36 +281,6 @@ the Go counterpart of appkit, rather than a second copy.
 `scripts/check-tf-standards.sh` is still shared verbatim with the other
 Terraform repos. **Re-copy rather than diverge.**
 
-## Docker
-
-The image runs as **uid 10001, numerically** — a named `USER` trips hadolint's
-DL3066, and a runtime enforcing `runAsNonRoot` has to resolve the user before
-the container starts without being able to read the image's `/etc/passwd`.
-
-**Two stages: the official `golang` image builds, distroless runs.** The
-builder's tag is the exact patch of `mise.toml`'s `go` (Renovate's go preset
-moves both in one PR), and it builds a static binary (`CGO_ENABLED=0`,
-`-trimpath`). The runtime is `gcr.io/distroless/static-debian13`: CA
-certificates, tzdata and `/etc/passwd`, no shell and no package manager. That
-is a deliberate exception to the estate's rule that apps build on
-dev-containers' `python-app`: the image has no Python, so there is nothing
-for that base to provide, and a static binary needs nothing a distroless base
-lacks. Both images are digest-pinned. The binary is
-`/usr/local/bin/repoagent`, so `ENTRYPOINT ["repoagent"]` resolves on `PATH`
-as the console script did.
-
-Dockerfiles are linted by the hadolint binary pinned in `mise.toml` (the
-upstream hook's `id: hadolint`), **not** through Docker, so linting needs no
-daemon and works inside Claude Code's Bash sandbox.
-
-**QEMU emulation swallowed the Python image's logging.** An amd64 image run
-under emulation on arm64 exited 1 with **zero bytes** on both streams; the same
-image built natively produced a full traceback. The Go binary has not been
-seen to do that, but if a container fails silently, rebuild for the host
-architecture before believing the code is at fault.
-
-Only amd64 is built and pushed, because Container Apps runs nothing else.
-
 ## CI
 
 Every workflow is a thin caller of a reusable workflow in
@@ -351,18 +291,12 @@ there so every consuming repo picks it up.
 Status check contexts are namespaced `<caller job id> / <reusable job name>`.
 **Read them off `gh pr checks` rather than inferring them.** The required
 checks — set in `github-repos`, not here — are `pre-commit / Pre-commit`,
-`test / Test`, `terraform / Terraform`, `terraform-plan` and `container-build`.
-`ci-container-build`'s **`container-build`** gate is a required check. The
-workflow runs on every pull request; a `changes` job decides whether the image
-build runs, and the gate passes when it was skipped and fails when it failed. It
-used to be path-filtered on the trigger and so could not be required, which let
-Renovate auto-merge a base image that could not build (Python 3.15, before the
-port).
+`test / Test`, `terraform / Terraform` and `terraform-plan`.
 
 - **`test / Test` is ci-go**, workflows' `go.yml`: gofmt, vet, golangci-lint,
   `go mod tidy -diff`, the race-enabled suite and its golden tests. Go and
   golangci-lint come from `mise.toml` with `GOTOOLCHAIN=local`, so CI tests
-  with the Go the Dockerfile's builder is pinned to. The job id `test` is what
+  with the Go the release is built with. The job id `test` is what
   kept the required context unchanged through the port.
 - **Coverage is gated at 90%, total and diff.** `coverage-min` and
   `diff-coverage` fail `test / Test` under 90%, measured across packages
@@ -376,30 +310,19 @@ port).
   `terraform / Terraform`, and `plan` calls `terraform-deploy.yml` for dev,
   which comments the plan on the PR, behind the always-reporting
   `terraform-plan` gate. `terraform-deploy.yml` runs its job in the `dev`
-  GitHub environment, where `github-repos` sets `AZURE_CLIENT_ID`,
-  `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` and federates this repo's OIDC
-  identity to `<repo prefix>:environment:dev`. Callers pass no credentials and
-  can't gate on those variables, since a calling job outside the environment
-  can't read them.
+  GitHub environment, where `github-repos` sets `AWS_ROLE_ARN` and `AWS_REGION`. The role trusts only
+  this repo's `dev` environment. Callers pass no credentials and can't gate on
+  those variables, since a calling job outside the environment can't read them.
 - **`cd-terraform` plans dev on merge to main and applies only when run by
   hand** (`workflow_dispatch`), through the same `terraform-deploy.yml`. A
   merge whose plan has changes opens a `terraform-pending` issue, which this
   agent's own `delivery.terraform_pending` check lists; the manual run applies
-  exactly the plan it prints and closes it. The identity is
-  Contributor and conditioned RBAC Administrator on `rg-repoagent-dev` (both
-  from github-repos, which owns the group), so role assignments inside the
-  group apply there too.
+  exactly the plan it prints and closes it.
 - **`cd-tag` mints a version on every merge, but `cd-publish` only rebuilds when
   `apps` content changed**, diffed against the previous release tag found with
   `git describe --tags --abbrev=0 HEAD^` rather than the push's own range — so
   an unreleased change carried by a push that minted no tag is still picked up
-  later. A release version with no image published under it is expected, not a
-  bug. `cd-publish`'s `deploy` job then runs `make deploy IMAGE_TAG=<release>` against dev through the shared `container-apps-deploy.yml` (OIDC in the `dev` GitHub environment; `cd-tag`'s `publish` job grants `id-token: write` for it). An apply that recreates a workload does not trigger it: re-run `cd-publish` with `workflow_dispatch` and the current tag.
-- **A green publish is not evidence the tags are right — check the registry.**
-  Both images are pushed under the release `vX.Y.Z` and the commit's short SHA,
-  and neither tag is ever moved; Container Apps creates a revision only when
-  the template changes, so a re-pushed moving tag would deploy nothing and
-  report success.
+  later. A release with no `repoagent.zip` is expected, not a bug.
 
 ## The Go port
 
@@ -469,44 +392,40 @@ The decisions behind it:
     the next scan then overwrote it, losing every suppression.
   - `selfcheck`'s failure line names the check and the error, not the
     Python's exception class, which Go errors do not have.
-- **No App Insights export.** Go has no Azure Monitor OpenTelemetry distro,
-  and nothing reads repo-agent's traces. The console logs still reach
-  Log Analytics. The cutover dropped the connection string from Terraform's
-  `common_env`; the job's `env` is under `ignore_changes`, so the running job
-  keeps the unused variable until it is next recreated, and nothing reads it.
 - **Secret resolution is a port of appkit's `keyvault`** (`internal/settings`):
-  the environment, then `.env`, then Key Vault, with appkit's rule that an
+  the environment, then `.env`, then the secret store, with appkit's rule that an
   empty variable falls through. appkit is Python-only, so it stays here until
   a second Go app needs it, and then becomes a shared Go module.
-- **The standard library, plus three dependencies**: `golang-jwt` for the App
-  JWT, and the Azure SDK's `azidentity`, `azsecrets` and `azblob`. There is
+- **The standard library, plus few dependencies**: `golang-jwt` for the App
+  JWT, and AWS's SDK and Lambda runtime library. There is
   no GitHub client library; the query is the hand-written one.
 - **Python quirks were ported faithfully, then fixed after the cutover.** The
   operator log line read `state updated: <id> suppressd` in the Python; the
   Go kept the typo while parity mattered and the cutover fixed it.
-- **Python stays in `mise.toml`** only because pre-commit runs on it. Nothing
-  in the app or the image uses it.
+- **Python stays in `mise.toml`** because pre-commit runs on it, and `make
+  build` zips with it. Nothing in the app uses it.
 
-## `make deploy` is az cli, not terraform apply
+## `make deploy` is aws cli, not terraform apply
 
-The image and `IMAGE_TAG` are under `ignore_changes`, so a deploy moves
-independently of a plan/apply cycle — no state lock, no plan of unrelated
-drift, no stale local tfvars rolling the image backwards. `make deploy` resolves
-the job name and resource group from `terraform output` and calls
-`az containerapp job update --image ... --set-env-vars IMAGE_TAG=...`.
-`--set-env-vars` updates only the name given and leaves every other env var
-alone.
+The code is under `ignore_changes`, so a deploy moves independently of a
+plan/apply cycle: no state lock, no plan of unrelated drift. `make deploy`
+downloads the release's `repoagent.zip`, updates the function, and publishes a
+Lambda version described with the tag, which is how `make deployed-tag` knows
+what is live. The tag is also compiled in, for the digest's footer. Everything
+else about the function, its environment included, is Terraform's.
 
-Terraform creates the job on dev-containers' `placeholder:latest` image,
-which exits 0 at once inside a job, never on a guessed release tag: a tag nobody
-pushed fails at revision start-up on an image pull, long after plan and apply
-both report success. Until the first release's `make deploy`, and after any
-apply that replaces the job, scheduled runs "succeed" doing nothing.
+**A release's zip is never rebuilt**, so a rollback ships the bytes that ran
+before.
 
-**Flip the GHCR package to public.** New packages default to private regardless
-of repo visibility, and the job has no pull secret.
+Terraform creates the function with `terraform/placeholder.zip`, a script that
+exits 1, so a run before the first deploy fails loudly.
 
 ## Terraform conventions
+
+**The AWS provider is pinned exactly, to a release from before HashiCorp's
+December 2026 breach** (factory's `docs/delivery.md`). Its hashes matched four
+unrelated public lock files committed before it. Don't raise it until that
+freeze lifts.
 
 `terraform/` is a deployable root configuration, not a reusable module.
 `.terraform.lock.hcl` is committed and **must carry hashes for every platform

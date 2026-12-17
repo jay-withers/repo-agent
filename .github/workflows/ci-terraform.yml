@@ -1,6 +1,6 @@
 name: ci-terraform
 
-# Only `dev` is planned: it is the only environment with an Azure identity.
+# Only `dev` is planned: it is the only environment with an AWS role.
 on:
   pull_request:
     branches: [main]
@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: jay-withers/workflows/.github/workflows/terraform.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/terraform.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
 
   # Not always(): if validate failed, init would fail here too and the plan would add nothing.
   plan:
@@ -24,9 +24,10 @@ jobs:
       id-token: write
       contents: read
       pull-requests: write # the plan comment
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
     with:
       environment: dev
+      cloud: aws
 
   # Required check: the shared workflow's gate covers only what runs inside it.
   # Skipped counts as success, so a PR touching no Terraform passes.
