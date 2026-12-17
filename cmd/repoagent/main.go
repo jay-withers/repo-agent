@@ -61,7 +61,7 @@ func handle(_ context.Context, e event) error {
 	case "", "selfcheck":
 		return selfcheck()
 	case "scan":
-		_, err := scanOnce(e.Command)
+		_, err := scanOnce("scan")
 		return err
 	}
 	return fmt.Errorf("unknown command %s: the event takes scan or selfcheck", pyfmt.Repr(e.Command))
