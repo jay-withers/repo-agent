@@ -68,6 +68,18 @@ func TestAScanWithNoStoreConfiguredSucceeds(t *testing.T) {
 	}
 }
 
+func TestAnEmailTheProviderRefusesSavesNothing(t *testing.T) {
+	fx := loadFixture(t, "full")
+	store := setupScenario(t, fx)
+	got := &captured{emailStatus: 422}
+	if _, err := Run(&http.Client{Transport: transport{t: t, fx: fx, got: got}}, true); err != nil {
+		t.Errorf("a provider failure does not fail the scan: %v", err)
+	}
+	if got.email == nil || store.saved != nil {
+		t.Error("findings were recorded as seen in a digest nobody received")
+	}
+}
+
 const presetRepo = `{"name": "renovate", "full_name": "jay-withers/renovate", "default_branch": "main",
 	"archived": false, "created_at": "2025-10-25T18:00:00Z", "topics": [],
 	"html_url": "https://github.com/jay-withers/renovate"}`
