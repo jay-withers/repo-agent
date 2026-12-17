@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo does
 
-One Go binary (`cmd/repoagent`, packages in `internal/`), one distroless
-image, one Container Apps job. It reads
+One Go binary (`cmd/repoagent`, packages in `internal/`), one AWS
+Lambda function on a weekly schedule. It reads
 every GitHub repository the App is installed on, checks Renovate is actually
 working, and emails a weekly digest that is waiting on Monday morning.
 
@@ -25,14 +25,14 @@ DeepSeek to triage the results, and emails a digest.
 
 ```bash
 make install   # mise tools (Go, golangci-lint, Terraform tools) + pre-commit hooks
-make test      # gofmt, golangci-lint, go test -race: no network, no Azure, no credentials
+make test      # gofmt, golangci-lint, go test -race: no network, no AWS, no credentials
 make typecheck # go vet
 make lint      # every pre-commit hook
 make run       # repoagent render: scans real GitHub, prints the digest, sends nothing
 make validate  # terraform init -backend=false + validate
 make deploy IMAGE_TAG=vX.Y.Z
 make state     # print what the scan remembers between runs
-make url       # says there's none: it's a job with no ingress
+make url       # says there's none: it's a scheduled function
 ```
 
 `make` with no target lists the rest.
@@ -46,7 +46,9 @@ make url       # says there's none: it's a job with no ingress
 - **State is saved last, after the email, and only if it was sent.** `render`
   never saves.
 - `repoagent suppress` requires `--reason`. An unparseable expiry *expires*.
-  The operator commands report failure; the scan never does.
+- **A state read that fails stops `scan` before the email, and every write**;
+  only a missing document means "everything is new". A refused email or a failed
+  save fails the run.
 
 ### Output ([Go port](docs/design.md#the-go-port))
 
@@ -60,22 +62,25 @@ make url       # says there's none: it's a job with no ingress
 - Logs keep the Python line format and logger names (`internal/logging`), not
   JSON: obsview groups errors by masking quoted values.
 
-### Infrastructure ([two-repo split](docs/design.md#the-two-repo-split), [`command`](docs/design.md#the-command-decision--do-not-undo-this), [deploy](docs/design.md#make-deploy-is-az-cli-not-terraform-apply))
+### Infrastructure ([AWS](docs/design.md#the-move-to-aws), [two-repo split](docs/design.md#the-two-repo-split), [deploy](docs/design.md#make-deploy-is-aws-cli-not-terraform-apply))
 
-- Platform resources are resolved **by name through data sources**, never
-  `terraform_remote_state`. Only `dev` exists.
-- **The job sets no `command`.** The Dockerfile's `ENTRYPOINT` owns it, `args`
-  picks the subcommand and is not ignored, and `ignore_changes` covers `image`
-  and `env` only. Do not undo this.
-- `make deploy` is az cli, not an apply. Anything in `common_env` (such as
-  `STATE_CONTAINER_URL`) lands on a running job only through `make deploy`.
+- Only `dev` exists. Every resource is named `repoagent-<env>*`: the Makefile
+  and aws-landingzone's deploy role both rely on it.
+- **Every role here carries `permissions_boundary`.** A new AWS service or
+  runtime action needs aws-landingzone's deploy role or boundary changed first.
+- **Lambda's retries stay at 0**: a retry could send the digest twice.
+- **An event with no command runs `selfcheck`**, never `scan`.
+- `make deploy` is aws cli, not an apply: the code is under `ignore_changes`,
+  everything else about the function is Terraform's. A release's zip is never
+  rebuilt.
+- The AWS provider is pinned exactly while the HashiCorp freeze lasts.
 
 ### Secrets ([secrets](docs/design.md#secrets))
 
-- Terraform creates **no** `azurerm_key_vault_secret` and no native Key Vault
-  reference. `make secrets` prints the commands to set them by hand.
-- `settings.Secret()` reads the environment, then `.env`, then Key Vault, and
-  a secret the vault lacks is an error. Never commit a filled-in `.env`.
+- Terraform creates **no** `aws_ssm_parameter`. `make secrets` prompts for the
+  values; never put one on a command line.
+- `settings.Secret()` reads the environment, then `.env`, then Parameter Store,
+  and a secret the store lacks is an error. Never commit a filled-in `.env`.
 - `DEEPSEEK-API-KEY` and `DIGEST-EMAIL-TO` are optional. `DIGEST-EMAIL-TO` must
   be plain ASCII.
 
@@ -132,7 +137,7 @@ make url       # says there's none: it's a job with no ingress
 - App auth is a hand-rolled RS256 JWT on golang-jwt (v5). All App
   permissions are read-only.
 
-### Shared code ([shared code](docs/design.md#shared-code), [Terraform](docs/design.md#terraform-conventions), [Docker](docs/design.md#docker))
+### Shared code ([shared code](docs/design.md#shared-code), [Terraform](docs/design.md#terraform-conventions))
 
 - `internal/settings` ports appkit's secret resolution, and `internal/fetch`
   and `internal/mailer` started as market-agent's Python. Nothing else in the
@@ -140,36 +145,36 @@ make url       # says there's none: it's a job with no ingress
   trigger to make them a shared module.
 - `scripts/check-tf-standards.sh` is shared verbatim with four repos. The lock
   file carries hashes for linux_amd64, linux_arm64 and darwin_arm64.
-- The image is a static binary on distroless, uid **10001** numerically. The
-  builder's `golang` tag is exactly `mise.toml`'s `go` (Renovate moves both).
 
 ### CI ([CI](docs/design.md#ci))
 
 Thin callers of `jay-withers/workflows`, pinned by SHA. The required checks
 (set in github-repos) are `pre-commit / Pre-commit`, `test / Test`,
-`terraform / Terraform`, `terraform-plan` and `container-build`. `test / Test`
+`terraform / Terraform` and `terraform-plan`. `test / Test`
 is ci-go (workflows' `go.yml`, job id `test`). CodeQL analyses `go` (autobuilt
 with mise's Go) and `actions`. `cd-terraform` plans on merge and applies only
-when run by hand. `cd-tag` → `cd-publish` deploys when app files changed.
+when run by hand. `cd-tag` → `cd-publish` publishes and deploys `repoagent.zip` when app files changed.
 
 ## Decisions not to re-litigate
 
 The rules above are decisions, each with its reasoning in
-[docs/design.md](docs/design.md): the [two-repo
-split](docs/design.md#the-two-repo-split), [`command`](docs/design.md#the-command-decision--do-not-undo-this),
-[`make deploy` as az cli](docs/design.md#make-deploy-is-az-cli-not-terraform-apply)
+[docs/design.md](docs/design.md): the [move to
+AWS](docs/design.md#the-move-to-aws), the [two-repo
+split](docs/design.md#the-two-repo-split), [`make deploy` as aws
+cli](docs/design.md#make-deploy-is-aws-cli-not-terraform-apply)
 and the [Go port](docs/design.md#the-go-port). Read them before a review
 proposes undoing one.
 
 ## Testing
 
-`make test`. Tests never touch the network or Azure:
+`make test`. Tests never touch the network or AWS:
 
 - **`t.Chdir` into an empty `t.TempDir()`**, so a developer's own `.env`
   cannot reach the suite: settings and secrets both read `.env` from the
   working directory.
-- **`KEY_VAULT_URI` set empty**, and `settings.VaultGetter` replaced where a
-  test needs a vault, so a missing secret fails rather than reaching Azure.
+- **`SSM_PARAMETER_PREFIX` and `STATE_TABLE` set empty**, and
+  `settings.ParameterGetter` replaced where a test needs a secret, so a missing
+  one fails rather than reaching AWS.
 - `settings.Reset()` and `github.ResetCache()` around each test; the clock is
   `model.Now`, frozen where an age matters; `fetch.Sleep` replaced so retries
   don't wait.

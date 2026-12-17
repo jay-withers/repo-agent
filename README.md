@@ -4,13 +4,15 @@ Scans every GitHub repository this App is installed on, checks that Renovate is
 actually doing its job, and emails a weekly digest. The scan runs Sunday at
 18:00 UTC, so the digest is waiting on Monday morning.
 
-Runs as a scheduled Container Apps job on the shared environment in
-[jay-withers/azure-container-apps](https://github.com/jay-withers/azure-container-apps).
-This repository owns its own resource group, Key Vault, identity and the job
-itself; the environment it runs on is shared and resolved by name.
+Runs as a scheduled AWS Lambda function. This repository owns the function, its
+schedule, state table and failure email; the account's foundations, including
+the role its pipeline deploys with, are in
+[jay-withers/aws-landingzone](https://github.com/jay-withers/aws-landingzone).
+It moved from Azure in December 2026
+([why AWS](docs/design.md#the-move-to-aws)).
 
-Written in Go (`cmd/repoagent`, `internal/`), and shipped as a single static
-binary on a distroless image. It was ported from Python with no visible
+Written in Go (`cmd/repoagent`, `internal/`), and shipped as a zip holding one
+static binary. It was ported from Python with no visible
 change; see [The Go port](docs/design.md#the-go-port).
 
 ## Why it exists
@@ -157,14 +159,14 @@ count and no trades table, accurately reported from what it had been given that
 nothing had happened on a day three trades executed. The defence is not a better
 prompt — it is never letting the model near a number that gets reported.
 
-**Weekly, with a memory.** One JSON document in a blob — read at the start of a
-run, written at the end — lets the digest say what is **new** since last week
-and what has been **resolved**. A blob, not a database: the whole access pattern
+**Weekly, with a memory.** One JSON document in a DynamoDB item, read at the
+start of a run and written at the end, lets the digest say what is **new** since last week
+and what has been **resolved**. One item, not a schema: the whole access pattern
 is read-whole then write-whole, once a week, with no concurrent writer.
 
-Losing it costs one week's deltas, not correctness, which is why it is LRS with
-no `prevent_destroy`. Blob versioning is on, so every prior week's document is
-still retrievable.
+Losing it costs one week's deltas and every suppression, so the table has
+deletion protection. A scan that can't read the document fails before sending
+anything, rather than reporting everything as new and overwriting it.
 
 `Finding.id` is a stable hash of `repo:check`, so two scans of an unchanged
 repository agree about what they are looking at. Everything else depends on that.
@@ -174,6 +176,7 @@ optionally an expiry:
 
 ```bash
 make state                      # what it remembers, including suppressions
+export STATE_TABLE=repoagent-dev-state AWS_REGION=eu-west-2
 go run ./cmd/repoagent suppress a1b2c3d4e5f6 \
   --reason "deliberate teaching repo" --until 2026-12-01
 go run ./cmd/repoagent unsuppress a1b2c3d4e5f6
@@ -202,7 +205,7 @@ during design. Everything needed is available from the core REST API and from
 GraphQL. `internal/fetch` retries 403 for the same reason.
 
 **The digest is pinned by golden files.** `testdata/golden/*/fixture.json`
-describe what GitHub, DeepSeek and the state blob answer, and between them
+describe what GitHub, DeepSeek and the state store answer, and between them
 they fire every check. The suite replays each fixture through the scan and
 compares the digest's subject, text and HTML, the DeepSeek prompt, the
 GraphQL query and the saved state document with `testdata/golden`, byte for
@@ -213,8 +216,8 @@ change to the digest changes them in the same PR, deliberately.
 ## Local development
 
 `internal/settings` reads every secret from the environment first, then
-`.env`, and only then from Key Vault, which is what makes this work with no
-Azure at all:
+`.env`, and only then from Parameter Store, which is what makes this work with no
+AWS at all:
 
 ```bash
 make install
@@ -226,19 +229,19 @@ make run                # scans real GitHub, prints the digest, sends nothing
 email, and it needs `RESEND_API_KEY` and `DIGEST_EMAIL_TO`.
 
 ```bash
-make test      # gofmt, golangci-lint, go test -race; no network, no Azure, no credentials
+make test      # gofmt, golangci-lint, go test -race; no network, no AWS, no credentials
 make typecheck # go vet
 make lint      # every pre-commit hook
 ```
 
-Against the deployed job (`az login`):
+Against the deployed function (`aws login --region eu-west-2`):
 
 ```bash
 make start         # trigger one scan now
-make logs          # the latest execution's logs
+make logs          # the last day's logs, followed
 make state         # what the scan remembers between runs, suppressions included
-make deployed-tag  # the image tag live on the job
-make secrets       # print the az commands that set the Key Vault secrets
+make deployed-tag  # the release live on the function
+make secrets       # prompt for each secret and save it to Parameter Store
 ```
 
 Terraform: `make validate` (no credentials), `make fmt`, `make plan`, and
@@ -247,16 +250,6 @@ Terraform: `make validate` (no credentials), `make fmt`, `make plan`, and
 
 The reasoning behind the design, and each check's history, are in
 [docs/design.md](docs/design.md) and [docs/checks.md](docs/checks.md).
-
-### A locally emulated image
-
-`make build` cross-builds `linux/amd64` because that is all Container Apps
-runs, and on an arm64 host that image runs under QEMU. The Python image's
-logging vanished under QEMU (exit 1, zero bytes of output), so an emulated run
-told you nothing. The Go binary is static and logs to stdout, but the habit is
-still worth keeping: to see what really happens, build natively (`docker
-buildx build --load -t repoagent:native .`) or `make run` outside Docker. CI
-runners and Container Apps are both native amd64.
 
 ## The GitHub App
 
@@ -280,100 +273,63 @@ fewer secret to rotate or get wrong.
 
 ## Secrets
 
-Terraform creates the Key Vault but **no secret values** — nothing secret
-belongs in source or in state. `make secrets` prints the exact commands:
+Terraform creates **no secret values**: nothing secret belongs in source or in
+state. `make secrets` prompts for each one and saves it to Parameter Store as a
+`SecureString` under `/repoagent-dev/`, without putting it on a command line:
 
 | Secret | Notes |
 |---|---|
 | `GITHUB-APP-ID` | From the App's settings page |
-| `GITHUB-APP-PRIVATE-KEY` | The PEM. Use `--file`, not `--value` — its newlines matter, and a shell-quoted value mangles them into a key that fails to parse |
+| `GITHUB-APP-PRIVATE-KEY` | The PEM file. `make secrets` asks for its path |
 | `RESEND-API-KEY` | |
 | `DIGEST-EMAIL-TO` | Absent means build the digest and send nothing, so email is opt-in. Must be plain ASCII |
 | `DEEPSEEK-API-KEY` | Optional. Absent switches triage off and the digest goes out without commentary (see [Design](#design)) |
 
-That last one is not hypothetical: market-agent lost a day's summary to a
-recipient stored with curly quotes pasted from something that autocorrects,
-invisible in `az keyvault secret show` output. `internal/mailer` now refuses it before
-the request, with a message that names the problem.
+The ASCII rule is not hypothetical: market-agent lost a day's summary to a
+recipient stored with curly quotes pasted from something that autocorrects.
+`internal/mailer` refuses it before the request, with a message that names the
+problem.
 
-None of these are needed for `terraform apply` — they are read at runtime, which
-is deliberate. A Container Apps revision carrying a native Key Vault *reference*
-hard-fails when the secret is absent; resolving at runtime means the apply and
-the secrets are independent, and changing the recipient is one `az` call and the
-next run, with no redeploy.
+None of these are needed for `terraform apply`. They are read on every run, so
+changing one needs no redeploy.
 
 ## Deploying
 
-**Releases deploy themselves.** When a merge publishes a new image,
-`cd-publish`'s `deploy` job runs this same `make deploy IMAGE_TAG=<release>`
-against dev, through the shared `container-apps-deploy.yml` (OIDC in the `dev`
-GitHub environment). To redeploy an existing tag — after a failed deploy, or an
-apply that recreated a workload — run `cd-publish` from the Actions tab with
-that tag. Running `make deploy` by hand is for anything else, such as a
-rollback.
+A merge that changes the app publishes a release with `repoagent.zip` attached.
+Renovate's releases then deploy themselves; a person's opens a `deploy-pending`
+issue, and goes live when you run `cd-publish` from the Actions tab with its tag.
+Run it the same way to redeploy or roll back: the zip already on a release is
+never rebuilt. Releases from before the move to AWS have none.
 
-**Every deploy is checked, and a failed one rolls back.** Before deploying,
-the workflow records `make deployed-tag` (the tag on the job now). After it,
-`make smoke` (jay-withers/workflows' `scripts/smoke.sh`, fetched at the commit
-cd-publish pins) checks that the scan job is configured with the new
-tag, then starts one run of each with its args swapped for `repoagent selfcheck`,
-which checks the settings, secrets and storage a real run needs and does
-nothing else, and waits for it to succeed. If the deploy or the check fails, the workflow redeploys the recorded tag and fails the run, so a
-`deploy-failed` issue says whether the job is back on the old version.
+**Every deploy is checked, and a failed one rolls back.** The shared
+`container-apps-deploy.yml` (`cloud: aws`) records `make deployed-tag`, runs
+`make deploy`, then `make smoke`, which checks the release is live and invokes
+the function with `{"command":"selfcheck"}`. That checks the settings, secrets,
+GitHub App and state table a real run needs, and sends nothing. If either step
+fails, the recorded release is redeployed and the run fails, so a
+`deploy-failed` issue says which version is live.
 
-```bash
-make build IMAGE_TAG=v0.0.1
-make push  IMAGE_TAG=v0.0.1
-make deploy IMAGE_TAG=v0.0.1
-make start                     # a scheduled job has no other way to be triggered
-```
+`make deploy` with no tag is a hard error.
 
-`make deploy` with no tag is a hard error. `build` and `push` default to the
-local git SHA because that is what you want when iterating; deploying that
-default would silently roll the job onto whatever commit happens to be checked
-out, which may never have been pushed.
-
-The job's image and env are under `lifecycle { ignore_changes }`, so `make
-deploy` (az cli) owns them after the first revision and `terraform plan` will
-report no change even when the running image has moved on. The corollary: a
-change to any *other* value in `common_env` also needs a `make deploy` to land.
-
-### The one rule about `command`
-
-**Terraform sets no `command` on the job — only `args`.** The image's
-`ENTRYPOINT` is the single source of truth for the executable's name.
-
-market-agent took a full outage from the alternative: its `command =
-["marketagent"]` sat under `ignore_changes`, went stale when the console script
-was renamed, and every workload crash-looped on `exec: "investagent": executable
-file not found`. The Terraform there had already been corrected; the ignore meant
-the apply never pushed it, and the az-cli deploy path does not touch `command`.
+**A failed scan emails you**, through SNS, and is not retried: a retry after the
+digest went out would send it twice. Fix the cause, then `make start`.
 
 ## First-time setup
 
-The platform must exist first, and the image must exist before the job that
-pulls it:
-
-1. Apply `azure-container-apps` (dev).
-2. Create the GitHub App **and install it** — two separate actions, and the
-   second is easy to miss. Give it the read-only permissions listed under
-   [The GitHub App](#the-github-app), on **All repositories** so a new repo is
-   covered with no config change. Changing permissions on an existing installation raises a
-   request that has to be accepted before it takes effect.
-3. Merge to `main` here — `cd-tag` mints a version, `cd-publish` pushes the image.
-4. **Check the GHCR package is public** — the job has no pull secret, so a
-   private package fails the pull. On the first release here it was already
-   public and linked to the repository, which the
-   `org.opencontainers.image.source` label in the Dockerfile is what earns.
-   Worth confirming rather than assuming:
-   `gh api user/packages/container/repo-agent%2Frepoagent --jq .visibility`
-5. `make apply ENV=dev`. After this first apply, Terraform changes go through
-   `cd-terraform`: it plans on merge and applies when you run it by hand.
-6. `make secrets`, and run what it prints.
+1. [aws-landingzone](https://github.com/jay-withers/aws-landingzone) must be
+   applied: it creates the state bucket, the role this pipeline uses and the
+   permissions boundary on the roles created here. github-repos puts that role
+   on the `dev` environment.
+2. Create [the GitHub App](#the-github-app) and **install it**: creating it and
+   installing it are separate steps, and the second is easy to miss.
+3. Run `cd-terraform` by hand. Then click the link in AWS's "Subscription
+   Confirmation" email, or failures go nowhere.
+4. `make secrets`.
+5. To keep an earlier state document, `make restore STATE_FILE=state.json`. It
+   refuses if the table already holds one.
+6. Run `cd-publish` with the newest release. Until then the function is a
+   placeholder that fails.
 7. `make start`, then check the digest arrived.
-
-Ordering, not placeholders: a placeholder image seeds a revision you then have
-to remember to replace.
 
 ## CI
 
@@ -384,8 +340,7 @@ the status check contexts are namespaced `<caller job id> / <reusable job name>`
 — read them off `gh pr checks` rather than inferring them.
 
 Required checks (set in github-repos): `pre-commit / Pre-commit`,
-`test / Test`, `terraform / Terraform`, `terraform-plan` and
-`container-build`.
+`test / Test`, `terraform / Terraform` and `terraform-plan`.
 
 - **ci-pre-commit**: every hook.
 - **ci-go** (`test / Test`): workflows' `go.yml`: gofmt, vet,
@@ -394,28 +349,12 @@ Required checks (set in github-repos): `pre-commit / Pre-commit`,
   changes, each at least 90%).
 - **ci-codeql**: CodeQL code scanning of the Go and of the workflows.
 - **cd-tag** → **cd-publish**: a release on every merge; when app files
-  changed, the image is published and deployed (see [Deploying](#deploying)).
-- **schedule-drift**: a nightly plan of dev, recorded in the platform's
-  `OpsEvents_CL` table. **manual-terraform-unlock** releases a stuck state
-  lock.
-
-`ci-container-build`'s **`container-build`** gate is a required check. The
-workflow runs on every pull request; a `changes` job decides whether the image
-build runs, and the gate passes when it was skipped and fails when it failed. It
-used to be path-filtered on the trigger and so could not be required, which let
-Renovate auto-merge a base image that could not build (Python 3.15, when the
-image was still Python).
-
-`ci-terraform` plans `dev` only, unlike the other Terraform repos. This
-configuration resolves the shared environment with a data source, so a plan
-against an environment the platform was never applied to fails at plan time.
-The plan runs in the `dev` GitHub environment, which holds the Azure login
-variables, and is posted as a PR comment.
-
-`cd-terraform` plans dev on every merge that touches Terraform, with the same
-shared workflow, and applies only when run by hand (Actions → Run workflow); a
-merge whose plan has changes opens a `terraform-pending` issue until then. Role assignments inside the
-resource group apply there too: github-repos owns the group and grants the
-pipeline conditioned RBAC Administrator on it.
+  changed, the zip is published (see [Deploying](#deploying)).
+- **ci-terraform**: validates, and plans `dev` as a PR comment.
+- **cd-terraform**: plans `dev` on a merge that touches Terraform, and opens a
+  `terraform-pending` issue if there are changes. It applies only when run by
+  hand (Actions → Run workflow).
+- **schedule-drift**: a nightly plan of dev, which warns on its own run page.
+  **manual-terraform-unlock** releases a stuck state lock.
 
 Generated input/output reference: [`terraform/README.md`](terraform/README.md).

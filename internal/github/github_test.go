@@ -45,7 +45,7 @@ func setup(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
 	k, p := testKey(t)
 	t.Chdir(t.TempDir())
-	t.Setenv("KEY_VAULT_URI", "")
+	t.Setenv("SSM_PARAMETER_PREFIX", "")
 	t.Setenv("GITHUB_APP_ID", "123456")
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", p)
 	settings.Reset()

@@ -1,23 +1,20 @@
-// Package state is one JSON document in a blob, read whole at the start of a
-// run and written whole at the end. Absent state is not an error: every reason
-// for failing to read it degrades to "everything looks new".
+// Package state is one JSON document in a DynamoDB item, read whole at the start of a
+// run and written whole at the end. Absent state is not an error, but state
+// that can't be read is.
 package state
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
-	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
@@ -27,7 +24,12 @@ import (
 
 var log = logging.Named("repoagent.state")
 
-const BlobName = "state.json"
+// The one item: its key, and the attribute holding the document.
+const (
+	keyAttribute      = "id"
+	itemID            = "state"
+	documentAttribute = "document"
+)
 
 // SchemaVersion is bumped on an incompatible change. A document from the future is refused.
 const SchemaVersion = 1
@@ -250,7 +252,7 @@ func Reconcile(prior State, findings []model.Finding, unknown func(KnownFinding)
 	}
 }
 
-// Store is where the document lives. The blob store in Azure; a fake in tests.
+// Store is where the document lives. DynamoDB when deployed; a fake in tests.
 type Store interface {
 	// Read returns the document, or found=false when there is none yet.
 	Read(ctx context.Context) (data []byte, found bool, err error)
@@ -259,72 +261,82 @@ type Store interface {
 
 // DefaultStore is nil when history is off. A variable so tests can swap it.
 var DefaultStore = func() (Store, error) {
-	url := settings.Get().StateContainerURL
-	if url == "" {
+	table := settings.Get().StateTable
+	if table == "" {
 		return nil, nil
 	}
-	cred, err := settings.Credential()
+	cfg, err := settings.AWSConfig(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	client, err := blockblob.NewClient(strings.TrimRight(url, "/")+"/"+BlobName, cred, nil)
-	if err != nil {
-		return nil, err
-	}
-	return blobStore{client}, nil
+	return tableStore{dynamodb.NewFromConfig(cfg), table}, nil
 }
 
-type blobStore struct{ client *blockblob.Client }
+type tableStore struct {
+	client *dynamodb.Client
+	table  string
+}
 
-func (b blobStore) Read(ctx context.Context) ([]byte, bool, error) {
-	resp, err := b.client.DownloadStream(ctx, nil)
+func (t tableStore) Read(ctx context.Context) ([]byte, bool, error) {
+	out, err := t.client.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName:      &t.table,
+		Key:            map[string]types.AttributeValue{keyAttribute: &types.AttributeValueMemberS{Value: itemID}},
+		ConsistentRead: aws.Bool(true),
+	})
 	if err != nil {
-		if bloberror.HasCode(err, bloberror.BlobNotFound, bloberror.ContainerNotFound) {
-			return nil, false, nil
-		}
 		return nil, false, err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
-	return data, true, err
+	if len(out.Item) == 0 {
+		return nil, false, nil
+	}
+	document, ok := out.Item[documentAttribute].(*types.AttributeValueMemberS)
+	if !ok {
+		return nil, false, fmt.Errorf("the state item in %s has no string attribute %q", t.table, documentAttribute)
+	}
+	return []byte(document.Value), true, nil
 }
 
-func (b blobStore) Write(ctx context.Context, data []byte) error {
-	_, err := b.client.Upload(ctx, nopCloser{bytes.NewReader(data)}, &blockblob.UploadOptions{
-		HTTPHeaders: &blob.HTTPHeaders{BlobContentType: model.Ptr("application/json")},
+func (t tableStore) Write(ctx context.Context, data []byte) error {
+	_, err := t.client.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: &t.table,
+		Item: map[string]types.AttributeValue{
+			keyAttribute:      &types.AttributeValueMemberS{Value: itemID},
+			documentAttribute: &types.AttributeValueMemberS{Value: string(data)},
+		},
 	})
 	return err
 }
 
-type nopCloser struct{ *bytes.Reader }
-
-func (nopCloser) Close() error { return nil }
-
-// Load never fails: every reason for not reading it means the same to the caller.
-func Load() State {
+func read() ([]byte, bool, error) {
 	store, err := DefaultStore()
-	if err != nil {
-		log.Warn(fmt.Sprintf("could not read state, treating every finding as new: %s", err))
-		return Empty()
-	}
-	if store == nil {
-		return Empty()
+	if err != nil || store == nil {
+		return nil, false, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	data, found, err := store.Read(ctx)
-	switch {
-	case err != nil:
-		log.Warn(fmt.Sprintf("could not read state, treating every finding as new: %s", err))
-		return Empty()
-	case !found:
+	return store.Read(ctx)
+}
+
+// Exists is whether the store holds a document, readable or not.
+func Exists() (bool, error) {
+	_, found, err := read()
+	return found, err
+}
+
+// Load is empty, without an error, when history is off or nothing is saved yet.
+// After an error the stored document may be intact: never Save over it.
+func Load() (State, error) {
+	data, found, err := read()
+	if err != nil {
+		return Empty(), err
+	}
+	if !found {
 		log.Info("no state document yet; every finding will report as new")
-		return Empty()
+		return Empty(), nil
 	}
 	s, err := FromJSON(data)
 	if err != nil {
-		log.Warn(fmt.Sprintf("state document is unreadable, ignoring it: %s", err))
-		return Empty()
+		return Empty(), fmt.Errorf("the state document is unreadable: %w", err)
 	}
 	last := "never"
 	if s.LastRun != nil && *s.LastRun != "" {
@@ -332,26 +344,21 @@ func Load() State {
 	}
 	log.Info(fmt.Sprintf("state: %d known finding(s), %d suppression(s), last run %s",
 		len(s.Findings), len(s.Suppressed), last))
-	return s
+	return s, nil
 }
 
 // ErrNoStore is Save's answer when history is switched off.
-var ErrNoStore = errors.New("no STATE_CONTAINER_URL configured")
+var ErrNoStore = errors.New("no STATE_TABLE configured")
 
-// Save reports whether the state landed; the scan ignores it, the operator commands don't.
-func Save(s State) bool {
+func Save(s State) error {
 	store, err := DefaultStore()
-	if err != nil || store == nil {
-		if err != nil {
-			log.Warn(fmt.Sprintf("could not write state; next run will see everything as new: %s", err))
-		}
-		return false
+	if err != nil {
+		return err
+	}
+	if store == nil {
+		return ErrNoStore
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := store.Write(ctx, []byte(s.ToJSON())); err != nil {
-		log.Warn(fmt.Sprintf("could not write state; next run will see everything as new: %s", err))
-		return false
-	}
-	return true
+	return store.Write(ctx, []byte(s.ToJSON()))
 }

@@ -1,34 +1,30 @@
 // Package settings is configuration and secret resolution.
 //
-// A set but empty variable wins over `.env`, so a test can pin KEY_VAULT_URI to
-// "". Secrets differ: an empty variable falls through to `.env`, then Key Vault.
+// A set but empty variable wins over `.env`, so a test can pin STATE_TABLE to
+// "". Secrets differ: an empty variable falls through to `.env`, then Parameter Store.
 package settings
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
-	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
-	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
 )
-
-// KeyVaultScope is the scope a Key Vault data-plane token is issued for.
-const KeyVaultScope = "https://vault.azure.net/.default"
 
 // Settings is non-secret configuration. Anything here is safe in a log line.
 type Settings struct {
-	Environment        string
-	KeyVaultURI        string
-	AzureClientID      string
-	AzureKeyVaultToken string
+	Environment string
+	AWSRegion   string
+	// The Parameter Store path secrets live under; empty means environment and `.env` only.
+	SSMParameterPrefix string
 	GitHubAPIURL       string
 	GitHubGraphQLURL   string
 	DeepSeekAPIURL     string
@@ -46,9 +42,9 @@ type Settings struct {
 	// The template whose commitlint.config.js standard.drift compares with.
 	TemplateRepo string
 	// Empty switches history off.
-	StateContainerURL string
-	DigestEmailFrom   string
-	LogLevel          string
+	StateTable      string
+	DigestEmailFrom string
+	LogLevel        string
 }
 
 // IgnoredTopics is IgnoreTopics as a set, blanks and casing handled.
@@ -63,21 +59,17 @@ func (s Settings) IgnoredTopics() map[string]bool {
 }
 
 var (
-	mu       sync.Mutex
-	cached   *Settings
-	dotenv   map[string]string
-	secrets  = map[string]*string{}
-	cred     azcore.TokenCredential
-	credErr  error
-	credDone bool
+	mu      sync.Mutex
+	cached  *Settings
+	dotenv  map[string]string
+	secrets = map[string]string{}
 )
 
-// Reset drops every cache, for tests that change the environment.
+// Reset drops every cache: between invocations of a warm Lambda container, and in tests.
 func Reset() {
 	mu.Lock()
 	defer mu.Unlock()
-	cached, dotenv, credDone, cred, credErr = nil, nil, false, nil, nil
-	secrets = map[string]*string{}
+	cached, dotenv, secrets = nil, nil, map[string]string{}
 }
 
 // Get returns the settings, read once.
@@ -97,9 +89,8 @@ func Get() Settings {
 		}
 		cached = &Settings{
 			Environment:         get("ENVIRONMENT", "dev"),
-			KeyVaultURI:         get("KEY_VAULT_URI", ""),
-			AzureClientID:       get("AZURE_CLIENT_ID", ""),
-			AzureKeyVaultToken:  get("AZURE_KEYVAULT_TOKEN", ""),
+			AWSRegion:           get("AWS_REGION", ""),
+			SSMParameterPrefix:  get("SSM_PARAMETER_PREFIX", ""),
 			GitHubAPIURL:        get("GITHUB_API_URL", "https://api.github.com"),
 			GitHubGraphQLURL:    get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql"),
 			DeepSeekAPIURL:      get("DEEPSEEK_API_URL", "https://api.deepseek.com"),
@@ -111,7 +102,7 @@ func Get() Settings {
 			FreezePath:          get("FREEZE_PATH", "terraform.json"),
 			SharedWorkflowsRepo: get("SHARED_WORKFLOWS_REPO", "jay-withers/workflows"),
 			TemplateRepo:        get("TEMPLATE_REPO", "jay-withers/template-repo-base"),
-			StateContainerURL:   get("STATE_CONTAINER_URL", ""),
+			StateTable:          get("STATE_TABLE", ""),
 			DigestEmailFrom:     get("DIGEST_EMAIL_FROM", "repo-agent <onboarding@resend.dev>"),
 			LogLevel:            get("LOG_LEVEL", "INFO"),
 		}
@@ -199,148 +190,92 @@ func FromEnvironment(name string) string {
 	return dotenvLocked()[variable]
 }
 
-// VaultGetter is swappable so tests never reach Azure. found is false for a missing secret.
-var VaultGetter = func(ctx context.Context, vaultURL, name string) (value string, found bool, err error) {
-	credential, err := Credential()
+// AWSConfig is the standard credential chain, in AWS_REGION.
+func AWSConfig(ctx context.Context) (aws.Config, error) {
+	return config.LoadDefaultConfig(ctx, config.WithRegion(Get().AWSRegion))
+}
+
+// ParameterGetter is swappable so tests never reach AWS. found is false for a missing parameter.
+var ParameterGetter = func(ctx context.Context, path string) (value string, found bool, err error) {
+	cfg, err := AWSConfig(ctx)
 	if err != nil {
 		return "", false, err
 	}
-	client, err := azsecrets.NewClient(vaultURL, credential, nil)
+	out, err := ssm.NewFromConfig(cfg).GetParameter(ctx, &ssm.GetParameterInput{
+		Name:           aws.String(path),
+		WithDecryption: aws.Bool(true),
+	})
+	var missing *types.ParameterNotFound
+	if errors.As(err, &missing) {
+		return "", false, nil
+	}
 	if err != nil {
 		return "", false, err
 	}
-	resp, err := client.GetSecret(ctx, name, "", nil)
-	if err != nil {
-		var re *azcore.ResponseError
-		if errors.As(err, &re) && re.StatusCode == http.StatusNotFound {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	if resp.Value == nil {
-		return "", true, nil
-	}
-	return *resp.Value, true, nil
+	return aws.ToString(out.Parameter.Value), true, nil
 }
 
 // Secret fails, saying how to set it, when nothing holds it.
 func Secret(name string) (string, error) {
-	if v := FromEnvironment(name); v != "" {
-		return v, nil
+	value, found, err := lookup(name)
+	if err != nil || found {
+		return value, err
 	}
-	uri := Get().KeyVaultURI
-	if uri == "" {
-		return "", fmt.Errorf(
-			"%s is not set and no KEY_VAULT_URI is configured. Set $%s locally, or "+
-				"`az keyvault secret set --name %s` for a deployed environment",
-			name, envName(name), name)
+	if path := parameterPath(name); path != "" {
+		return "", fmt.Errorf("%s is not in Parameter Store. Create %s as a SecureString in the AWS console", name, path)
 	}
-	if v, ok := cachedSecret(name); ok {
-		return v, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	value, found, err := VaultGetter(ctx, uri, name)
-	if err != nil {
-		return "", err
-	}
-	if !found {
-		// appkit's resolve lets the vault's ResourceNotFoundError through.
-		return "", fmt.Errorf("%s is not in Key Vault %s. `az keyvault secret set --name %s` sets it", name, uri, name)
-	}
-	storeSecret(name, value)
-	return value, nil
+	return "", fmt.Errorf("%s is not set and no SSM_PARAMETER_PREFIX is configured. Set %s in .env locally, "+
+		"or set SSM_PARAMETER_PREFIX to read it from Parameter Store", name, envName(name))
 }
 
 // OptionalSecret is "" when no source holds it. An auth or network error is
 // still an error: "the credential is broken" must not look like "not configured".
 func OptionalSecret(name string) (string, error) {
-	if v := FromEnvironment(name); v != "" {
-		return v, nil
+	value, _, err := lookup(name)
+	return value, err
+}
+
+// parameterPath is "" when no prefix is configured.
+func parameterPath(name string) string {
+	prefix := Get().SSMParameterPrefix
+	if prefix == "" {
+		return ""
 	}
-	uri := Get().KeyVaultURI
-	if uri == "" {
-		return "", nil
+	return strings.TrimRight(prefix, "/") + "/" + name
+}
+
+func lookup(name string) (value string, found bool, err error) {
+	if v := FromEnvironment(name); v != "" {
+		return v, true, nil
+	}
+	path := parameterPath(name)
+	if path == "" {
+		return "", false, nil
 	}
 	if v, ok := cachedSecret(name); ok {
-		return v, nil
+		return v, true, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	value, found, err := VaultGetter(ctx, uri, name)
+	value, found, err = ParameterGetter(ctx, path)
 	if err != nil {
-		return "", err
+		return "", false, fmt.Errorf("reading %s from Parameter Store: %w", path, err)
 	}
 	if found {
 		storeSecret(name, value)
 	}
-	return value, nil
+	return value, found, nil
 }
 
 func cachedSecret(name string) (string, bool) {
 	mu.Lock()
 	defer mu.Unlock()
 	v, ok := secrets[name]
-	if !ok {
-		return "", false
-	}
-	return *v, true
+	return v, ok
 }
 
 func storeSecret(name, value string) {
 	mu.Lock()
 	defer mu.Unlock()
-	secrets[name] = &value
-}
-
-// Credential prefers a pre-fetched AZURE_KEYVAULT_TOKEN (for a container with no
-// `az`), then the identity named by AZURE_CLIENT_ID, then DefaultAzureCredential.
-func Credential() (azcore.TokenCredential, error) {
-	s := Get()
-	mu.Lock()
-	defer mu.Unlock()
-	if !credDone {
-		credDone = true
-		switch {
-		case s.AzureKeyVaultToken != "":
-			cred = NewStaticTokenCredential(s.AzureKeyVaultToken, KeyVaultScope)
-		case s.AzureClientID != "":
-			cred, credErr = azidentity.NewManagedIdentityCredential(&azidentity.ManagedIdentityCredentialOptions{
-				ID: azidentity.ClientID(s.AzureClientID),
-			})
-		default:
-			cred, credErr = azidentity.NewDefaultAzureCredential(nil)
-		}
-	}
-	return cred, credErr
-}
-
-// StaticTokenCredential refuses other scopes and expires after an hour, so a
-// stale token fails honestly as a 401.
-type StaticTokenCredential struct {
-	Token   string
-	Scope   string
-	Expires time.Time
-}
-
-// NewStaticTokenCredential wraps token, expiring an hour from now.
-func NewStaticTokenCredential(token, scope string) StaticTokenCredential {
-	return StaticTokenCredential{Token: token, Scope: scope, Expires: time.Now().Add(time.Hour)}
-}
-
-// GetToken implements azcore.TokenCredential.
-func (c StaticTokenCredential) GetToken(_ context.Context, opts policy.TokenRequestOptions) (azcore.AccessToken, error) {
-	if len(opts.Scopes) > 0 {
-		ok := false
-		for _, s := range opts.Scopes {
-			if s == c.Scope {
-				ok = true
-			}
-		}
-		if !ok {
-			return azcore.AccessToken{}, fmt.Errorf("this token is scoped to %s, not %s",
-				c.Scope, strings.Join(opts.Scopes, ", "))
-		}
-	}
-	return azcore.AccessToken{Token: c.Token, ExpiresOn: c.Expires}, nil
+	secrets[name] = value
 }

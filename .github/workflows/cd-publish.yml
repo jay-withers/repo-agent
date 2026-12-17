@@ -1,8 +1,7 @@
 name: cd-publish
 run-name: ${{ inputs.version }}
 
-# Publishes the image to GHCR for a tag, then deploys it to dev. Dispatch it to re-publish a tag.
-# Both tags are immutable: Container Apps only makes a revision when the template changes.
+# Builds the Lambda zip for a tag, attaches it to the GitHub release, then deploys it to dev.
 on:
   workflow_call:
     inputs:
@@ -22,23 +21,38 @@ permissions:
 
 jobs:
   # `ref` is the tag: on a workflow_call github.sha is the caller's head, not the tag.
-  # docker.yml declares no permissions so a caller can grant packages: write.
   publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
-      contents: read
-      packages: write
-      id-token: write # provenance and SBOM attestations
-      attestations: write
-      security-events: write # Trivy findings to code scanning
-    uses: jay-withers/workflows/.github/workflows/docker.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
-    with:
-      images: |
-        [{"name": "repoagent", "context": "."}]
-      ref: ${{ inputs.version }}
-      push: true
-      tags: ${{ inputs.version }}
-      tag-with-sha: true
-      summary-note: The `deploy` job rolls this onto dev. To redeploy, re-run this workflow with the tag.
+      contents: write # the release asset
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          persist-credentials: false
+
+      # Never replaced: a redeploy or rollback must ship the bytes that ran before.
+      - id: asset
+        run: |
+          names="$(gh release view "$VERSION" --json assets --jq '.assets[].name')"
+          if grep -qx repoagent.zip <<< "$names"; then
+            echo "$VERSION already has its zip."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        if: steps.asset.outputs.exists != 'true'
+        with:
+          install_args: go python
+
+      - if: steps.asset.outputs.exists != 'true'
+        run: |
+          make build IMAGE_TAG="$VERSION"
+          gh release upload "$VERSION" dist/repoagent.zip
 
   # id-token: write must also be granted by cd-tag's publish job: a called workflow never holds more than its caller.
   deploy:
@@ -47,7 +61,7 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
     with:
       version: ${{ inputs.version }}
-      verify-images: ghcr.io/${{ github.repository }}/repoagent
+      cloud: aws

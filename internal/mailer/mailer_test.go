@@ -14,6 +14,7 @@ import (
 )
 
 type resend struct {
+	body   string
 	status int
 	sent   map[string]any
 	auth   string
@@ -26,14 +27,18 @@ func (r *resend) RoundTrip(req *http.Request) (*http.Response, error) {
 	if code == 0 {
 		code = 200
 	}
+	body := r.body
+	if body == "" {
+		body = `{"id": "re_1"}`
+	}
 	return &http.Response{StatusCode: code, Header: http.Header{},
-		Body: io.NopCloser(bytes.NewReader([]byte(`{"id": "re_1"}`)))}, nil
+		Body: io.NopCloser(bytes.NewReader([]byte(body)))}, nil
 }
 
 func isolate(t *testing.T, to string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	t.Setenv("KEY_VAULT_URI", "")
+	t.Setenv("SSM_PARAMETER_PREFIX", "")
 	t.Setenv("RESEND_API_KEY", "re_test")
 	t.Setenv("DIGEST_EMAIL_TO", to)
 	settings.Reset()
@@ -80,7 +85,7 @@ func TestAProviderFailureIsReportedNotRaised(t *testing.T) {
 	}
 }
 
-func TestMissingKeyOrBrokenVaultFails(t *testing.T) {
+func TestMissingKeyOrBrokenParameterStoreFails(t *testing.T) {
 	isolate(t, "a@example.com")
 	t.Setenv("RESEND_API_KEY", "")
 	settings.Reset()
@@ -90,14 +95,23 @@ func TestMissingKeyOrBrokenVaultFails(t *testing.T) {
 	}
 
 	t.Setenv("DIGEST_EMAIL_TO", "")
-	t.Setenv("KEY_VAULT_URI", "https://kv.example")
+	t.Setenv("SSM_PARAMETER_PREFIX", "/repo-agent/test")
 	settings.Reset()
-	restore := settings.VaultGetter
-	t.Cleanup(func() { settings.VaultGetter = restore })
-	settings.VaultGetter = func(context.Context, string, string) (string, bool, error) {
+	restore := settings.ParameterGetter
+	t.Cleanup(func() { settings.ParameterGetter = restore })
+	settings.ParameterGetter = func(context.Context, string) (string, bool, error) {
 		return "", false, errors.New(strings.Repeat("e", 600))
 	}
 	if _, err := Send(&http.Client{Transport: &resend{}}, "s", "h", "t"); err == nil {
-		t.Error("a broken vault is an error, not a skipped or failed send")
+		t.Error("a broken Parameter Store is an error, not a skipped or failed send")
+	}
+}
+
+func TestARefusalThatQuotesAnAddressIsRedacted(t *testing.T) {
+	isolate(t, "a@example.com")
+	r := &resend{status: 403, body: `{"message": "You can only send to your own address (a@example.com)."}`}
+	got, _ := Send(&http.Client{Transport: r}, "s", "h", "t")
+	if got.Status != "failed" || strings.Contains(got.Error, "a@example.com") || !strings.Contains(got.Error, "(<address>)") {
+		t.Errorf("got %+v", got)
 	}
 }

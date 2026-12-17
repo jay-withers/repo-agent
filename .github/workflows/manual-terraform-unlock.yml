@@ -6,8 +6,8 @@ name: manual-terraform-unlock
 # state lock": run this by hand (Actions -> Run workflow) with the lock ID
 # that error prints, then re-run the plan or apply.
 #
-# Same environment and identity as cd-terraform, so no extra grant: breaking
-# the lease is a write on this repo's state container. The shared job refuses
+# Same environment and identity as cd-terraform, so no extra grant: deleting
+# the lock file is a write on this repo's state prefix. The shared job refuses
 # while another Terraform run is in progress here (hence `actions: read`).
 on:
   workflow_dispatch:
@@ -26,7 +26,8 @@ jobs:
       id-token: write
       contents: read
       actions: read # the in-progress check
-    uses: jay-withers/workflows/.github/workflows/terraform-unlock.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/terraform-unlock.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
     with:
       lock-id: ${{ inputs.lock-id }}
       environment: dev
+      cloud: aws

@@ -1,8 +1,7 @@
 name: cd-terraform
 
 # Plans dev on merge and applies only when run by hand; a plan with changes opens a
-# `terraform-pending` issue. A role assignment outside rg-repoagent-dev fails with
-# AuthorizationFailed: apply it locally with `make apply ENV=dev`, then re-run this.
+# `terraform-pending` issue.
 on:
   push:
     branches: [main]
@@ -21,7 +20,8 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@9309009155cdd2b248b6f532af7733b35949c08b # v1.45.3
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
     with:
       environment: dev
+      cloud: aws
       apply: ${{ github.event_name == 'workflow_dispatch' }}

@@ -1,14 +1,21 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -o pipefail -c
 TF_DIR := terraform
 ENV ?= dev
 
-IMAGE_REGISTRY ?= ghcr.io/jay-withers/repo-agent
+AWS_REGION ?= eu-west-2
+export AWS_REGION
+# Must match Terraform's local.name.
+FUNCTION = repoagent-$(ENV)
+
 IMAGE_TAG ?= $(shell git rev-parse --short HEAD)
 # `file` means the ?= default fired rather than the caller passing one.
 IMAGE_TAG_EXPLICIT := $(filter-out file,$(origin IMAGE_TAG))
+RELEASE_ZIP = https://github.com/jay-withers/repo-agent/releases/download/$(IMAGE_TAG)/repoagent.zip
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test typecheck run url build push deploy deployed-tag smoke start logs state init fmt validate plan apply secrets
+.PHONY: help install lint test typecheck run url build deploy deployed-tag smoke start logs state restore init fmt validate plan apply secrets
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -33,82 +40,65 @@ typecheck: ## go vet: the compiler's checks beyond type-checking
 lint: ## Run every pre-commit hook against every file
 	pre-commit run --all-files
 
-# Needs GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in the environment or .env; no Azure.
+# Needs GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY in the environment or .env; no AWS.
 run: ## Scan and print the digest locally, sending no email
 	go run ./cmd/repoagent render
 
-url: ## Print the app's URL (it has none: it's a scheduled job)
-	@echo "repo-agent has no URL: it runs as a Container Apps job with no ingress. make logs shows its last run."
+url: ## Print the app's URL (it has none: it's a scheduled function)
+	@echo "repo-agent has no URL: it runs as a Lambda function on a weekly schedule. make logs shows its last run."
 
-build: ## Build the image for linux/amd64 (set IMAGE_TAG, defaults to the git SHA)
-	docker buildx build --platform linux/amd64 --load \
-		-t $(IMAGE_REGISTRY)/repoagent:$(IMAGE_TAG) .
+build: ## Build dist/repoagent.zip for Lambda (set IMAGE_TAG, defaults to the git SHA)
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -tags lambda.norpc \
+		-ldflags="-s -w -X main.version=$(IMAGE_TAG)" -o dist/bootstrap ./cmd/repoagent
+	cd dist && python3 -m zipfile -c repoagent.zip bootstrap
 
-push: ## Push the image to ghcr.io (needs write:packages)
-	gh auth token | docker login ghcr.io -u $$(gh api user --jq .login) --password-stdin
-	docker push $(IMAGE_REGISTRY)/repoagent:$(IMAGE_TAG)
-
-# A bare `make deploy` is an error: the local commit may never have been pushed.
-deploy: ## Roll an image tag onto the job (IMAGE_TAG required)
+# The release's own zip, so a rollback deploys what ran before, not a rebuild.
+deploy: ## Roll a release onto the function (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
-		echo "error: pass a tag explicitly, e.g. make deploy IMAGE_TAG=v0.1.0" >&2; exit 1; fi
-	@case "$(IMAGE_TAG)" in latest|main|unset) \
-		echo "error: $(IMAGE_TAG) is a moving tag. Container Apps only creates a revision when the template changes, so re-pushing one deploys nothing and reports success." >&2; exit 1;; esac
-	terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl
-	az containerapp job update \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--image $(IMAGE_REGISTRY)/repoagent:$(IMAGE_TAG) \
-		--set-env-vars IMAGE_TAG=$(IMAGE_TAG) \
-		STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)"
+		echo "error: pass a release explicitly, e.g. make deploy IMAGE_TAG=v0.1.0" >&2; exit 1; fi
+	@mkdir -p dist
+	curl -fsSL --retry 3 -o dist/release.zip "$(RELEASE_ZIP)"
+	aws lambda update-function-code --function-name $(FUNCTION) --zip-file fileb://dist/release.zip --query CodeSha256 --output text
+	aws lambda wait function-updated-v2 --function-name $(FUNCTION)
+	aws lambda publish-version --function-name $(FUNCTION) --description "$(IMAGE_TAG)" --query Version --output text
 
-deployed-tag: ## Print the image tag live on the job
-	@terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl >/dev/null
-	@az containerapp job show \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--query 'properties.template.containers[0].image' -o tsv \
-		| sed -n 's|^$(IMAGE_REGISTRY)/repoagent:||p'
+# Empty until the first deploy: only a deploy publishes a version.
+deployed-tag: ## Print the release live on the function
+	@aws lambda list-versions-by-function --function-name $(FUNCTION) --output json \
+		| jq -r '.Versions as $$v | $$v[] | select(.Version == "$$LATEST").CodeSha256 as $$live | [$$v[] | select(.Version != "$$LATEST" and .CodeSha256 == $$live).Description] | last // ""'
 
-# Fetched at the commit cd-publish pins container-apps-deploy.yml to, so CI and local runs match.
-WORKFLOWS_SHA = $(shell sed -n 's|.*container-apps-deploy\.yml@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/cd-publish.yml | head -n 1)
-SMOKE_SH_URL = https://raw.githubusercontent.com/jay-withers/workflows/$(WORKFLOWS_SHA)/scripts/smoke.sh
-
-# Each job also gets one `selfcheck` run, which neither scans nor emails.
-smoke: ## Check IMAGE_TAG is set on the scan job, and selfcheck it (IMAGE_TAG required)
+# selfcheck neither scans nor emails.
+smoke: ## Check IMAGE_TAG is live on the function, and selfcheck it (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
-		echo "error: pass the tag to check, e.g. make smoke IMAGE_TAG=v0.1.0" >&2; exit 1; fi
-	@terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl >/dev/null
-	@[ -n "$(WORKFLOWS_SHA)" ] || { echo "smoke: no container-apps-deploy.yml@<sha> pin in .github/workflows/cd-publish.yml" >&2; exit 1; }
-	@script="$$(mktemp)"; trap 'rm -f "$$script"' EXIT; \
-	curl -fsSL --retry 3 -o "$$script" "$(SMOKE_SH_URL)" || { echo "smoke: can't fetch $(SMOKE_SH_URL)" >&2; exit 1; }; \
-	bash "$$script" $(IMAGE_TAG) \
-		"$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		$(IMAGE_REGISTRY)/repoagent \
-		job:"$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)"
+		echo "error: pass the release to check, e.g. make smoke IMAGE_TAG=v0.1.0" >&2; exit 1; fi
+	@live="$$($(MAKE) -s --no-print-directory deployed-tag)"; \
+		[ "$$live" = "$(IMAGE_TAG)" ] || { echo "smoke: $(FUNCTION) runs '$$live', not $(IMAGE_TAG)" >&2; exit 1; }
+	@mkdir -p dist
+	@aws lambda invoke --function-name $(FUNCTION) --cli-read-timeout 900 --log-type Tail \
+		--cli-binary-format raw-in-base64-out --payload '{"command":"selfcheck"}' \
+		--output json dist/selfcheck.json > dist/invoke.json
+	@jq -r '.LogResult | @base64d' dist/invoke.json
+	@jq -e '.FunctionError == null' dist/invoke.json > /dev/null \
+		|| { echo "smoke: selfcheck failed: $$(cat dist/selfcheck.json)" >&2; exit 1; }
+	@echo "smoke: $(FUNCTION) runs $(IMAGE_TAG) and its selfcheck passed"
 
-# Needs Storage Blob Data Contributor on the container.
+start: ## Run one scan now, which emails the digest
+	aws lambda invoke --function-name $(FUNCTION) --invocation-type Event \
+		--cli-binary-format raw-in-base64-out --payload '{"command":"scan"}' /dev/null
+
+logs: ## Show the last day of the function's logs, and follow them
+	aws logs tail /aws/lambda/$(FUNCTION) --since 1d --follow
+
 state: ## Print what the scan remembers between runs
-	STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		go run ./cmd/repoagent state
+	@STATE_TABLE=$(FUNCTION)-state go run ./cmd/repoagent state
 
-start: ## Trigger one scan execution now
-	az containerapp job start \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)"
+restore: ## Load a saved state document into an empty table (STATE_FILE required)
+	@[ -n "$(STATE_FILE)" ] || { echo "error: pass the saved document, e.g. make restore STATE_FILE=state.json" >&2; exit 1; }
+	STATE_TABLE=$(FUNCTION)-state go run ./cmd/repoagent restore < "$(STATE_FILE)"
 
-logs: ## Tail the deployed job's most recent execution logs
-	az containerapp job logs show \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw scan_job_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--container scan --follow
-
-secrets: ## Print the az commands that populate this project's Key Vault
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name GITHUB-APP-ID --value <app id>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name GITHUB-APP-PRIVATE-KEY --file <path to .pem>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name RESEND-API-KEY --value <resend key>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name DIGEST-EMAIL-TO --value <address>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name DEEPSEEK-API-KEY --value <deepseek key>"
+secrets: ## Prompt for each secret and save it to Parameter Store
+	@bash scripts/set-secrets.sh /$(FUNCTION)
 
 init: ## terraform init, without configuring the state backend
 	terraform -chdir=$(TF_DIR) init -backend=false
@@ -116,7 +106,7 @@ init: ## terraform init, without configuring the state backend
 fmt: ## terraform fmt -recursive
 	terraform -chdir=$(TF_DIR) fmt -recursive
 
-validate: init ## terraform init + validate (no Azure credentials needed)
+validate: init ## terraform init + validate (no AWS credentials needed)
 	terraform -chdir=$(TF_DIR) validate
 
 plan: ## terraform init + plan

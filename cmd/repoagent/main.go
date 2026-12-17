@@ -1,7 +1,9 @@
-// Command repoagent: `repoagent scan|render|state|suppress|unsuppress|selfcheck`.
+// Command repoagent: `repoagent scan|render|state|suppress|unsuppress|restore|selfcheck`,
+// or a Lambda handler for `{"command": "scan"}`.
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,8 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+
+	"github.com/aws/aws-lambda-go/lambda"
 
 	"github.com/jay-withers/repo-agent/internal/digest"
 	"github.com/jay-withers/repo-agent/internal/fetch"
@@ -28,11 +32,55 @@ var (
 	selfLog  = logging.Named("repoagent.selfcheck")
 )
 
+// version is the release, set by `make build`.
+var version string
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	if version != "" {
+		_ = os.Setenv("IMAGE_TAG", version)
+	}
+	if os.Getenv("AWS_LAMBDA_RUNTIME_API") != "" {
+		lambda.Start(handle)
+		return
+	}
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usage = `usage: repoagent {scan,render,state,suppress,unsuppress,selfcheck} ...
+type event struct {
+	Command string `json:"command"`
+}
+
+// handle defaults to selfcheck, so a test event from the console never sends an email.
+func handle(_ context.Context, e event) error {
+	// A warm container keeps last time's settings, secrets and token.
+	settings.Reset()
+	github.ResetCache()
+	startLogging(os.Stdout)
+
+	switch e.Command {
+	case "", "selfcheck":
+		return selfcheck()
+	case "scan":
+		_, err := scanOnce("scan")
+		return err
+	}
+	return fmt.Errorf("unknown command %s: the event takes scan or selfcheck", pyfmt.Repr(e.Command))
+}
+
+func startLogging(w io.Writer) {
+	slog.SetDefault(slog.New(logging.NewHandler(w, settings.Get().LogLevel, "repoagent")))
+}
+
+// scanOnce only sends the digest for `scan`.
+func scanOnce(command string) (model.ScanResult, error) {
+	result, err := scan.Run(fetch.NewClient(), command == "scan")
+	if err != nil {
+		cliLog.Errorf("repoagent %s failed: %s", command, err)
+	}
+	return result, err
+}
+
+const usage = `usage: repoagent {scan,render,state,suppress,unsuppress,restore,selfcheck} ...
 
   scan        scan every repository and email the digest
   render      scan and print the digest, sending nothing
@@ -41,6 +89,9 @@ const usage = `usage: repoagent {scan,render,state,suppress,unsuppress,selfcheck
               repoagent suppress FINDING_ID --reason REASON [--until YYYY-MM-DD]
   unsuppress  start reporting a finding again
               repoagent unsuppress FINDING_ID
+  restore     replace what the scan remembers with a state document from stdin
+              repoagent restore [--force] < state.json
+              --force replaces state the table already holds
   selfcheck   check settings, secrets and storage as a job would, doing nothing
 `
 
@@ -49,6 +100,7 @@ type args struct {
 	findingID string
 	reason    *string
 	until     *string
+	force     bool
 }
 
 // parse accepts options before or after the positional, as argparse did. Usage errors exit 2.
@@ -58,7 +110,7 @@ func parse(argv []string) (args, error) {
 	}
 	a := args{command: argv[0]}
 	switch a.command {
-	case "scan", "render", "state", "selfcheck", "suppress", "unsuppress":
+	case "scan", "render", "state", "selfcheck", "suppress", "unsuppress", "restore":
 	case "-h", "--help":
 		return args{command: "help"}, nil
 	default:
@@ -70,6 +122,10 @@ func parse(argv []string) (args, error) {
 		arg := rest[i]
 		if arg == "-h" || arg == "--help" {
 			return args{command: "help"}, nil
+		}
+		if arg == "--force" && a.command == "restore" {
+			a.force = true
+			continue
 		}
 		if !strings.HasPrefix(arg, "--") || a.command != "suppress" {
 			if strings.HasPrefix(arg, "-") {
@@ -113,7 +169,7 @@ func parse(argv []string) (args, error) {
 	return a, nil
 }
 
-func run(argv []string, stdout, stderr io.Writer) int {
+func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	a, err := parse(argv)
 	if err != nil {
 		_, _ = fmt.Fprint(stderr, usage)
@@ -125,7 +181,7 @@ func run(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	slog.SetDefault(slog.New(logging.NewHandler(stdout, settings.Get().LogLevel, "repoagent")))
+	startLogging(stdout)
 
 	// Exit non-zero on SIGTERM so the execution is marked failed for the job-failure alert.
 	terminated := make(chan os.Signal, 1)
@@ -141,13 +197,21 @@ func run(argv []string, stdout, stderr io.Writer) int {
 	switch a.command {
 	case "state", "suppress", "unsuppress":
 		return stateCommand(a, stdout)
+	case "restore":
+		if err := restore(stdin, a.force); err != nil {
+			stateLog.Errorf("nothing was restored: %s", err)
+			return 1
+		}
+		return 0
 	case "selfcheck":
-		return selfcheck()
+		if selfcheck() != nil {
+			return 1
+		}
+		return 0
 	}
 
-	result, err := scan.Run(fetch.NewClient(), a.command == "scan")
+	result, err := scanOnce(a.command)
 	if err != nil {
-		cliLog.Errorf("repoagent %s failed: %s", a.command, err)
 		return 1
 	}
 	if a.command == "render" {
@@ -158,7 +222,11 @@ func run(argv []string, stdout, stderr io.Writer) int {
 
 // stateCommand reports failure: a silent no-op would leave someone believing they had suppressed a finding.
 func stateCommand(a args, stdout io.Writer) int {
-	store := state.Load()
+	store, err := state.Load()
+	if err != nil {
+		stateLog.Errorf("could not read the state document; nothing was changed: %s", err)
+		return 1
+	}
 	if a.command == "state" {
 		_, _ = fmt.Fprintln(stdout, store.ToJSON())
 		return 0
@@ -186,12 +254,41 @@ func stateCommand(a args, stdout io.Writer) int {
 			Added:  model.Now().Format("2006-01-02"),
 		}
 	}
-	if !state.Save(store) {
-		stateLog.Error("could not write the state document; nothing was changed")
+	if err := state.Save(store); err != nil {
+		stateLog.Errorf("could not write the state document; nothing was changed: %s", err)
 		return 1
 	}
 	stateLog.Info(fmt.Sprintf("state updated: %s %sed", a.findingID, a.command))
 	return 0
+}
+
+// restore refuses a document with nothing in it: FromJSON reads `{}` without complaint.
+func restore(stdin io.Reader, force bool) error {
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		return err
+	}
+	doc, err := state.FromJSON(raw)
+	if err != nil {
+		return fmt.Errorf("stdin is not a state document: %w", err)
+	}
+	if len(doc.Findings)+len(doc.Suppressed) == 0 {
+		return errors.New("the document on stdin has no findings or suppressions")
+	}
+	if !force {
+		exists, err := state.Exists()
+		if err != nil {
+			return fmt.Errorf("could not check for existing state (--force skips the check): %w", err)
+		}
+		if exists {
+			return errors.New("the table already holds state; --force replaces it")
+		}
+	}
+	if err := state.Save(doc); err != nil {
+		return err
+	}
+	stateLog.Infof("state restored: %d known finding(s), %d suppression(s)", len(doc.Findings), len(doc.Suppressed))
+	return nil
 }
 
 // selfSecrets: add one here when the scan starts reading it.
@@ -225,13 +322,12 @@ func selfChecks() []selfCheck {
 	return append(checks,
 		// A real call: the App's key, its installation and GitHub all work.
 		selfCheck{"github app token", func() error { _, err := github.Token(fetch.NewClient()); return err }},
-		// Load degrades to empty on purpose, so this proves the call path.
-		selfCheck{"storage", func() error { state.Load(); return nil }},
+		selfCheck{"storage", func() error { _, err := state.Load(); return err }},
 	)
 }
 
-// selfcheck proves a job's container could do a real run, and does nothing.
-func selfcheck() int {
+// selfcheck proves the deployed job could do a real run, and does nothing.
+func selfcheck() error {
 	failed := 0
 	for _, c := range selfChecks() {
 		if err := c.check(); err != nil {
@@ -243,9 +339,10 @@ func selfcheck() int {
 		}
 	}
 	if failed > 0 {
-		selfLog.Error(fmt.Sprintf("selfcheck: %d check(s) failed", failed))
-		return 1
+		err := fmt.Errorf("selfcheck: %d check(s) failed", failed)
+		selfLog.Error(err.Error())
+		return err
 	}
 	selfLog.Info("selfcheck: all checks passed")
-	return 0
+	return nil
 }
