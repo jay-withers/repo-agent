@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: jay-withers/workflows/.github/workflows/terraform.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
+    uses: jay-withers/workflows/.github/workflows/terraform.yml@9bf46d1ac2bd0585da0485290c74934cbf2c11cd # v1.48.3
 
   # Not always(): if validate failed, init would fail here too and the plan would add nothing.
   plan:
@@ -24,7 +24,7 @@ jobs:
       id-token: write
       contents: read
       pull-requests: write # the plan comment
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@01ba84d8c68676cc1a6f3619f50d028be02c1084 # v1.48.0
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@9bf46d1ac2bd0585da0485290c74934cbf2c11cd # v1.48.3
     with:
       environment: dev
       cloud: aws
