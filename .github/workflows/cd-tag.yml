@@ -11,7 +11,7 @@ jobs:
   tag:
     permissions:
       contents: write
-    uses: jay-withers/workflows/.github/workflows/release.yml@85a44b4d5df841e425001d9c4c960383984a908a # v1.48.4
+    uses: jay-withers/workflows/.github/workflows/release.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
 
   # Diffed against the previous release tag, so a code change in a push that minted no version is
   # still picked up. mise.toml holds the Go that builds the zip.
@@ -49,7 +49,8 @@ jobs:
     permissions:
       contents: write # cd-publish's release asset
       id-token: write # cd-publish's deploy job
-      issues: write # cd-publish's deploy-failed issue
+      issues: write # cd-publish's deploy-failed and deploy-pending issues
+      actions: read # cd-publish's wait-for-terraform
     uses: ./.github/workflows/cd-publish.yml
     with:
       version: ${{ needs.tag.outputs.tag }}
