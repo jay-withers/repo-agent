@@ -152,8 +152,8 @@ Thin callers of `jay-withers/workflows`, pinned by SHA. The required checks
 (set in github-repos) are `pre-commit / Pre-commit`, `test / Test`,
 `terraform / Terraform` and `terraform-plan`. `test / Test`
 is ci-go (workflows' `go.yml`, job id `test`). CodeQL analyses `go` (autobuilt
-with mise's Go) and `actions`. `cd-terraform` plans on merge and applies only
-when run by hand. `cd-tag` → `cd-publish` publishes and deploys `repoagent.zip` when app files changed.
+with mise's Go) and `actions`. `cd-terraform` applies on merge unless the plan
+deletes or replaces anything, which waits for a run by hand. `cd-tag` → `cd-publish` publishes and deploys `repoagent.zip` when app files changed.
 
 ## Decisions not to re-litigate
 

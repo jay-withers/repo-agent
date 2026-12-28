@@ -296,8 +296,9 @@ changing one needs no redeploy.
 ## Deploying
 
 A merge that changes the app publishes a release with `repoagent.zip` attached.
-Renovate's releases then deploy themselves; a person's opens a `deploy-pending`
-issue, and goes live when you run `cd-publish` from the Actions tab with its tag.
+It then deploys itself, unless it carries a major dependency update, or
+Terraform is waiting to be applied or failed. Those open a `deploy-pending`
+issue, and go live when `cd-publish` is run from the Actions tab with the tag.
 Run it the same way to redeploy or roll back: the zip already on a release is
 never rebuilt. Releases from before the move to AWS have none.
 
@@ -351,9 +352,10 @@ Required checks (set in github-repos): `pre-commit / Pre-commit`,
 - **cd-tag** → **cd-publish**: a release on every merge; when app files
   changed, the zip is published (see [Deploying](#deploying)).
 - **ci-terraform**: validates, and plans `dev` as a PR comment.
-- **cd-terraform**: plans `dev` on a merge that touches Terraform, and opens a
-  `terraform-pending` issue if there are changes. It applies only when run by
-  hand (Actions → Run workflow).
+- **cd-terraform**: applies `dev` on a merge that touches Terraform, before the
+  release deploys. A plan that deletes or replaces anything opens a
+  `terraform-pending` issue instead and waits for a run by hand (Actions → Run
+  workflow).
 - **schedule-drift**: a nightly plan of dev, which warns on its own run page.
   **manual-terraform-unlock** releases a stuck state lock.
 
