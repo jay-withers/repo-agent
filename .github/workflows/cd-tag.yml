@@ -11,7 +11,7 @@ jobs:
   tag:
     permissions:
       contents: write
-    uses: jay-withers/workflows/.github/workflows/release.yml@9bf46d1ac2bd0585da0485290c74934cbf2c11cd # v1.48.3
+    uses: jay-withers/workflows/.github/workflows/release.yml@85a44b4d5df841e425001d9c4c960383984a908a # v1.48.4
 
   # Diffed against the previous release tag, so a code change in a push that minted no version is
   # still picked up. mise.toml holds the Go that builds the zip.
