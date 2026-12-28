@@ -64,15 +64,17 @@ deploy: ## Roll a release onto the function (IMAGE_TAG required)
 	aws lambda publish-version --function-name $(FUNCTION) --description "$(IMAGE_TAG)" --query Version --output text
 
 # Empty until the first deploy: only a deploy publishes a version.
+LIVE_TAG = aws lambda list-versions-by-function --function-name $(FUNCTION) --output json \
+	| jq -r '.Versions as $$v | $$v[] | select(.Version == "$$LATEST").CodeSha256 as $$live | [$$v[] | select(.Version != "$$LATEST" and .CodeSha256 == $$live).Description] | last // ""'
+
 deployed-tag: ## Print the release live on the function
-	@aws lambda list-versions-by-function --function-name $(FUNCTION) --output json \
-		| jq -r '.Versions as $$v | $$v[] | select(.Version == "$$LATEST").CodeSha256 as $$live | [$$v[] | select(.Version != "$$LATEST" and .CodeSha256 == $$live).Description] | last // ""'
+	@$(LIVE_TAG)
 
 # selfcheck neither scans nor emails.
 smoke: ## Check IMAGE_TAG is live on the function, and selfcheck it (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
 		echo "error: pass the release to check, e.g. make smoke IMAGE_TAG=v0.1.0" >&2; exit 1; fi
-	@live="$$($(MAKE) -s --no-print-directory deployed-tag)"; \
+	@live="$$($(LIVE_TAG))"; \
 		[ "$$live" = "$(IMAGE_TAG)" ] || { echo "smoke: $(FUNCTION) runs '$$live', not $(IMAGE_TAG)" >&2; exit 1; }
 	@mkdir -p dist
 	@aws lambda invoke --function-name $(FUNCTION) --cli-read-timeout 900 --log-type Tail \
