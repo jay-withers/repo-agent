@@ -1,5 +1,3 @@
-DeepSeek balance is $0.42: triage stops when it runs out. Top it up.
-
 Scanned 6 repositories.
 
 alpha's deploy failed: fix the release, then unblock the <DIRTY> lock-file PR.
@@ -146,4 +144,4 @@ Repositories:
   jay-withers/gamma
 
 repo-agent v9.9.9
-triage deepseek-flash · 12,345 in (2,345 cached) / 1,234,567 out · ~$0.7422 · $0.42 left
+triage openai.gpt-oss-120b-1:0 · 12,345 in / 1,234,567 out · ~$1.1510

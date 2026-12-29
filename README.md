@@ -40,11 +40,11 @@ once, on a dependency PR nobody reads closely.
    query fails is named in the digest as unread, not reported as missing files.
 2. **Check** — pure functions turn each snapshot into findings. Everything
    the digest reports as fact is established here.
-3. **Triage** — DeepSeek orders those findings and writes a short paragraph of
+3. **Triage** — a model on Amazon Bedrock orders those findings and writes a short paragraph of
    context. It cannot add, remove or alter one.
 4. **Report** — rendered and emailed.
 
-Stage 3 is the only one that can be skipped. No `DEEPSEEK-API-KEY`, or a failed
+Stage 3 is the only one that can be skipped. No `TRIAGE_MODEL`, or a failed
 call, and the digest goes out with its findings in severity order and no
 commentary.
 
@@ -54,20 +54,17 @@ The query reads each repository's newest ten releases, so a repository whose
 ten are all from this week is marked "… and more". It is reported fact, like
 the repository list: never sent to the model, never counted, never saved.
 
-Every digest ends with what the commentary cost and what is left to pay for the
-next one:
+Every digest ends with what the commentary cost:
 
 ```
-repo-agent v0.1.0
-triage deepseek-flash · 2,702 in (0 cached) / 744 out · ~$0.0009 · $9.99 left
+repo-agent v0.33.0
+triage openai.gpt-oss-120b-1:0 · 4,812 in / 1,120 out · ~$0.0021
 ```
 
 The cost carries a `~` because it is computed from a price table maintained by
-hand and will go stale; the balance comes from DeepSeek's own endpoint and does
-not. The balance is the one worth watching — a job that quietly stops triaging
-on an empty account is exactly the kind of silent failure this agent exists to
-catch elsewhere. Below $1 the digest opens with a line saying so, read even when the call
-itself failed (an empty account answers 402); the subject stays as it is.
+hand and will go stale. When the call failed the line says so instead: a job
+that quietly stops triaging is exactly the kind of silent failure this agent
+exists to catch elsewhere.
 
 ### What it checks
 
@@ -186,11 +183,12 @@ The reason is required, not optional — in six months an unexplained suppressio
 is indistinguishable from a bug. Suppressed findings never reach the model, and
 the digest reports how many are held back so they do not become invisible.
 
-**LLM triage is optional and off by default.** `DEEPSEEK-API-KEY` is read with
-`settings.OptionalSecret`, so its absence switches the step off instead of failing the
-run. Worth knowing what setting it switches on: repository names, the findings,
-and truncated Renovate config, README and Dockerfile text are sent to DeepSeek,
-which is China-hosted and whose terms permit training on inputs. Only
+**LLM triage is optional and off by default.** `TRIAGE_MODEL` names the Bedrock
+model, and leaving it unset switches the step off. Terraform sets it on the
+deployed function. Worth knowing what it switches on: repository names, the
+findings, and truncated Renovate config, README and Dockerfile text are sent to
+an open-weight model that Amazon runs in London. Amazon doesn't train on them or
+share them with the model's maker. Only
 repositories that actually have a finding are described in the prompt, and each
 file is clipped hard before it goes — a cost control and a privacy one. For
 secret scanning, Dependabot and secret age findings only counts and severities
@@ -205,9 +203,9 @@ during design. Everything needed is available from the core REST API and from
 GraphQL. `internal/fetch` retries 403 for the same reason.
 
 **The digest is pinned by golden files.** `testdata/golden/*/fixture.json`
-describe what GitHub, DeepSeek and the state store answer, and between them
+describe what GitHub, the model and the state store answer, and between them
 they fire every check. The suite replays each fixture through the scan and
-compares the digest's subject, text and HTML, the DeepSeek prompt, the
+compares the digest's subject, text and HTML, the model's prompt, the
 GraphQL query and the saved state document with `testdata/golden`, byte for
 byte. Those files were written by the Python implementation before it was
 retired, so they are what "the port changed nothing" was measured against. A
@@ -283,7 +281,6 @@ state. `make secrets` prompts for each one and saves it to Parameter Store as a
 | `GITHUB-APP-PRIVATE-KEY` | The PEM file. `make secrets` asks for its path |
 | `RESEND-API-KEY` | |
 | `DIGEST-EMAIL-TO` | Absent means build the digest and send nothing, so email is opt-in. Must be plain ASCII |
-| `DEEPSEEK-API-KEY` | Optional. Absent switches triage off and the digest goes out without commentary (see [Design](#design)) |
 
 The ASCII rule is not hypothetical: market-agent lost a day's summary to a
 recipient stored with curly quotes pasted from something that autocorrects.

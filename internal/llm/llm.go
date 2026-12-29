@@ -1,22 +1,25 @@
-// Package llm asks DeepSeek to order and explain what the checks already found.
+// Package llm asks a model on Bedrock to order and explain what the checks already found.
 //
 // The model never establishes a fact: the reply is validated strictly, and the
-// set of findings that goes in is the set that comes out. DeepSeek may train on
-// inputs, so the step is off unless DEEPSEEK-API-KEY is set.
+// set of findings that goes in is the set that comes out. The step is off
+// unless TRIAGE_MODEL is set.
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jay-withers/repo-agent/internal/fetch"
-	"github.com/jay-withers/repo-agent/internal/jv"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	"github.com/aws/smithy-go"
+
 	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
@@ -28,24 +31,23 @@ var log = logging.Named("repoagent.llm")
 // PromptFileBudget is each file's ceiling in the prompt, in characters.
 var PromptFileBudget = map[string]int{"renovate": 2000, "readme": 1200, "dockerfile": 1200}
 
-// MaxOutputTokens leaves headroom for deepseek-flash's reasoning, which counts against it.
-const MaxOutputTokens = 4000
+// MaxOutputTokens leaves headroom for the model's reasoning, which counts against
+// it: at 4,000 one trial reply in three was all reasoning and no answer.
+const MaxOutputTokens = 10_000
 
 // Temperature is low, so priorities do not reshuffle weekly for no reason.
 const Temperature = 0.2
 
-// Prices are USD per million tokens (off-peak, peak), hand-kept: the cost is an estimate.
+// Prices are USD per million tokens (input, output) in London, hand-kept: the cost is an estimate.
 var Prices = map[string][2]float64{
-	"cache_hit":  {0.003, 0.006},
-	"cache_miss": {0.15, 0.3},
-	"output":     {0.6, 1.2},
+	"openai.gpt-oss-120b-1:0": {0.23, 0.93},
+	"openai.gpt-oss-20b-1:0":  {0.11, 0.47},
 }
 
-// peakWindowsUTC are DeepSeek's peak hours, Monday to Friday.
-var peakWindowsUTC = [][2]int{{1, 4}, {6, 10}}
-
-// LowBalanceUSD is where the next digest is at real risk of a 402.
-const LowBalanceUSD = 1.0
+const (
+	callTimeout = 3 * time.Minute
+	pingTimeout = 30 * time.Second
+)
 
 // MaxSuggestions is enforced here, not trusted to the prompt.
 const MaxSuggestions = 4
@@ -191,36 +193,106 @@ func ParseReply(content string) (Reply, error) {
 	return r, nil
 }
 
+// Answer is one model reply, as Bedrock gave it.
+type Answer struct {
+	Text             string
+	StopReason       string
+	PromptTokens     int
+	CompletionTokens int
+}
+
+// Converse is swappable so tests never reach AWS.
+var Converse = func(ctx context.Context, modelID, system, prompt string, maxTokens int32) (Answer, error) {
+	cfg, err := settings.AWSConfig(ctx)
+	if err != nil {
+		return Answer{}, err
+	}
+	out, err := bedrockruntime.NewFromConfig(cfg).Converse(ctx, &bedrockruntime.ConverseInput{
+		ModelId: aws.String(modelID),
+		System:  []types.SystemContentBlock{&types.SystemContentBlockMemberText{Value: system}},
+		Messages: []types.Message{{
+			Role:    types.ConversationRoleUser,
+			Content: []types.ContentBlock{&types.ContentBlockMemberText{Value: prompt}},
+		}},
+		InferenceConfig: &types.InferenceConfiguration{
+			MaxTokens: aws.Int32(maxTokens), Temperature: aws.Float32(Temperature),
+		},
+		AdditionalModelRequestFields: document.NewLazyDocument(map[string]any{"reasoning_effort": "low"}),
+	})
+	if err != nil {
+		return Answer{}, err
+	}
+	answer := Answer{StopReason: string(out.StopReason)}
+	if out.Usage != nil {
+		answer.PromptTokens = int(aws.ToInt32(out.Usage.InputTokens))
+		answer.CompletionTokens = int(aws.ToInt32(out.Usage.OutputTokens))
+	}
+	if message, ok := out.Output.(*types.ConverseOutputMemberMessage); ok {
+		for _, block := range message.Value.Content {
+			// The reasoning arrives as a block of its own.
+			if text, ok := block.(*types.ContentBlockMemberText); ok {
+				answer.Text += text.Value
+			}
+		}
+	}
+	return answer, nil
+}
+
+// Ping proves the deployed function may call its model, for a one-token reply.
+// A model that is only busy passes: it must not roll back a good release.
+func Ping() error {
+	modelID := settings.Get().TriageModel
+	if modelID == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+	defer cancel()
+	_, err := Converse(ctx, modelID, "Reply with ok.", "ok", 1)
+	if err != nil && isTransient(err) {
+		log.Warn(fmt.Sprintf("the triage model is busy, not checked: %s", err))
+		return nil
+	}
+	return err
+}
+
+func isTransient(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var api smithy.APIError
+	if !errors.As(err, &api) {
+		return false
+	}
+	switch api.ErrorCode() {
+	case "ThrottlingException", "ModelNotReadyException", "ModelTimeoutException":
+		return true
+	}
+	return api.ErrorFault() == smithy.FaultServer
+}
+
 // Triage reorders findings and summarises them, or passes them through unchanged:
 // a failed call costs the digest its commentary, never its findings.
-func Triage(client *http.Client, findings []model.Finding, repos []model.RepoSnapshot) (model.TriageOutcome, error) {
-	key, err := settings.OptionalSecret("DEEPSEEK-API-KEY")
-	if err != nil {
-		return model.TriageOutcome{}, err
-	}
-	if key == "" {
-		if len(findings) > 0 {
-			log.Info("no DEEPSEEK-API-KEY, skipping triage")
-		}
-		return model.TriageOutcome{Findings: findings}, nil
-	}
+func Triage(findings []model.Finding, repos []model.RepoSnapshot) model.TriageOutcome {
+	modelID := settings.Get().TriageModel
 	if len(findings) == 0 {
-		return model.TriageOutcome{Findings: findings, Usage: balanceOnly(client, key)}, nil
+		return model.TriageOutcome{Findings: findings}
 	}
-	reply, usage, err := ask(client, key, UserPrompt(findings, repos))
+	if modelID == "" {
+		log.Info("no TRIAGE_MODEL, skipping triage")
+		return model.TriageOutcome{Findings: findings}
+	}
+	reply, usage, err := ask(modelID, UserPrompt(findings, repos))
 	if err != nil {
 		log.Warn(fmt.Sprintf("triage failed, reporting findings unordered: %s", err))
-		// An empty account answers 402, and that is when the balance matters most.
-		return model.TriageOutcome{Findings: findings, Usage: balanceOnly(client, key)}, nil
+		return model.TriageOutcome{Findings: findings, Usage: &model.TriageUsage{Model: modelID, Failed: true}}
 	}
-	usage = withBalance(client, usage, key)
 	return model.TriageOutcome{
 		Findings:    apply(findings, reply),
 		Summary:     strings.TrimSpace(reply.Summary),
 		Themes:      reply.Themes,
 		Usage:       &usage,
 		Suggestions: suggestions(reply, repos),
-	}, nil
+	}
 }
 
 func suggestions(reply Reply, repos []model.RepoSnapshot) []model.Suggestion {
@@ -247,153 +319,52 @@ func suggestions(reply Reply, repos []model.RepoSnapshot) []model.Suggestion {
 	return kept
 }
 
-func ask(client *http.Client, key, prompt string) (Reply, model.TriageUsage, error) {
-	cfg := settings.Get()
-	raw, err := fetch.PostJSON(client, cfg.DeepSeekAPIURL+"/chat/completions", map[string]any{
-		"model": cfg.DeepSeekModel,
-		"messages": []map[string]string{
-			{"role": "system", "content": SystemPrompt},
-			{"role": "user", "content": prompt},
-		},
-		// JSON mode: without it the reply arrives fenced one time in five.
-		"response_format": map[string]string{"type": "json_object"},
-		"max_tokens":      MaxOutputTokens,
-		"temperature":     Temperature,
-	}, map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+func ask(modelID, prompt string) (Reply, model.TriageUsage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	answer, err := Converse(ctx, modelID, SystemPrompt, prompt, MaxOutputTokens)
 	if err != nil {
 		return Reply{}, model.TriageUsage{}, err
 	}
-	payload := jv.Obj(raw)
-	choices := jv.List(payload["choices"])
-	if len(choices) == 0 {
-		return Reply{}, model.TriageUsage{}, errors.New("reply has no choices")
+	usage := Usage(modelID, answer)
+	cost := "unknown"
+	if usage.CostUSD != nil {
+		cost = fmt.Sprintf("$%.4f", *usage.CostUSD)
 	}
-	choice := jv.Obj(choices[0])
+	log.Info(fmt.Sprintf("triage used %d prompt / %d completion tokens, est. %s",
+		usage.PromptTokens, usage.CompletionTokens, cost))
 	// Before parsing: a truncated reply's JSON error would name a brace, not the cap.
-	if jv.Str(choice, "finish_reason") == "length" {
-		return Reply{}, model.TriageUsage{}, fmt.Errorf(
+	switch types.StopReason(answer.StopReason) {
+	case types.StopReasonEndTurn:
+	case types.StopReasonMaxTokens:
+		return Reply{}, usage, fmt.Errorf(
 			"reply hit the %d-token cap and was truncated; raise MaxOutputTokens or ask for less", MaxOutputTokens)
+	default:
+		return Reply{}, usage, fmt.Errorf("reply stopped early: %s", answer.StopReason)
 	}
-	content, ok := jv.Obj(choice["message"])["content"].(string)
-	if !ok {
-		return Reply{}, model.TriageUsage{}, errors.New("reply has no message content")
-	}
-	served := jv.Str(payload, "model")
-	if served == "" {
-		served = cfg.DeepSeekModel
-	}
-	usage := Usage(jv.Obj(payload["usage"]), served, model.Now())
-	peak := ""
-	if usage.Peak {
-		peak = " at peak rates"
-	}
-	log.Info(fmt.Sprintf("triage used %d prompt (%d cached) / %d completion tokens, est. $%.4f%s",
-		usage.PromptTokens(), usage.CacheHitTokens, usage.CompletionTokens, *usage.CostUSD, peak))
-	reply, err := ParseReply(content)
+	reply, err := ParseReply(jsonObject(answer.Text))
 	return reply, usage, err
 }
 
-// Usage counts everything as a cache miss without DeepSeek's cache fields, which over-estimates.
-func Usage(raw map[string]any, served string, now time.Time) model.TriageUsage {
-	prompt := jv.IntOr(raw, "prompt_tokens", 0)
-	hit := jv.IntOr(raw, "prompt_cache_hit_tokens", 0)
-	miss := jv.IntOr(raw, "prompt_cache_miss_tokens", prompt-hit)
-	completion := jv.IntOr(raw, "completion_tokens", 0)
-	peak := IsPeak(now)
-	i := 0
-	if peak {
-		i = 1
+// jsonObject drops a code fence or a line of prose around the object: nothing makes the model send JSON alone.
+func jsonObject(text string) string {
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if start < 0 || end < start {
+		return text
 	}
-	cost := (float64(hit)*Prices["cache_hit"][i] + float64(miss)*Prices["cache_miss"][i] +
-		float64(completion)*Prices["output"][i]) / 1_000_000
-	return model.TriageUsage{
-		Model: served, CacheHitTokens: hit, CacheMissTokens: miss,
-		CompletionTokens: completion, Peak: peak, CostUSD: &cost,
-	}
+	return text[start : end+1]
 }
 
-// IsPeak ignores Chinese public holidays (off-peak too), which over-estimates.
-func IsPeak(t time.Time) bool {
-	t = t.UTC()
-	if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
-		return false
+// Usage has no cost for a model missing from Prices.
+func Usage(modelID string, answer Answer) model.TriageUsage {
+	usage := model.TriageUsage{
+		Model: modelID, PromptTokens: answer.PromptTokens, CompletionTokens: answer.CompletionTokens,
 	}
-	for _, w := range peakWindowsUTC {
-		if w[0] <= t.Hour() && t.Hour() < w[1] {
-			return true
-		}
-	}
-	return false
-}
-
-// balanceOnly is usage with no call in it, or nil when the balance is unreadable too.
-func balanceOnly(client *http.Client, key string) *model.TriageUsage {
-	usage := withBalance(client, model.TriageUsage{}, key)
-	if usage.BalanceUSD == nil {
-		return nil
-	}
-	return &usage
-}
-
-// withBalance never fails: the balance is left absent instead.
-func withBalance(client *http.Client, usage model.TriageUsage, key string) model.TriageUsage {
-	raw, err := fetch.GetJSON(client, settings.Get().DeepSeekAPIURL+"/user/balance",
-		map[string]string{"Authorization": "Bearer " + key}, nil)
-	if err != nil {
-		log.Warn(fmt.Sprintf("could not read DeepSeek balance: %s", err))
-		return usage
-	}
-	for _, info := range jv.List(jv.Obj(raw)["balance_infos"]) {
-		entry := jv.Obj(info)
-		if jv.Str(entry, "currency") != "USD" {
-			continue
-		}
-		balance := ""
-		switch v := entry["total_balance"].(type) {
-		case string:
-			balance = v
-		case json.Number:
-			balance = pyNumber(v)
-		}
-		if f, err := strconv.ParseFloat(balance, 64); err == nil && f < LowBalanceUSD {
-			usage.LowBalance = true
-			log.Warn(fmt.Sprintf("DeepSeek balance is $%s — triage will stop when it runs out", balance))
-		}
-		usage.BalanceUSD = &balance
-		return usage
+	if price, ok := Prices[modelID]; ok {
+		cost := (float64(answer.PromptTokens)*price[0] + float64(answer.CompletionTokens)*price[1]) / 1_000_000
+		usage.CostUSD = &cost
 	}
 	return usage
-}
-
-// pyNumber is Python's str() of a decoded JSON number.
-func pyNumber(n json.Number) string {
-	text := n.String()
-	if !strings.ContainsAny(text, ".eE") {
-		return text
-	}
-	f, err := n.Float64()
-	if err != nil {
-		return text
-	}
-	// repr(float): scientific below 1e-4 and from 1e16, fixed otherwise.
-	sci := strconv.FormatFloat(f, 'e', -1, 64)
-	mant, exp, _ := strings.Cut(sci, "e")
-	e, _ := strconv.Atoi(exp)
-	if f != 0 && (e < -4 || e >= 16) {
-		sign, digits := "+", strconv.Itoa(e)
-		if e < 0 {
-			sign, digits = "-", strconv.Itoa(-e)
-		}
-		if len(digits) < 2 {
-			digits = "0" + digits
-		}
-		return mant + "e" + sign + digits
-	}
-	out := strconv.FormatFloat(f, 'f', -1, 64)
-	if !strings.Contains(out, ".") {
-		out += ".0"
-	}
-	return out
 }
 
 // apply reorders findings by the reply, keeping every one.

@@ -31,6 +31,11 @@ data "aws_iam_policy_document" "function" {
     actions   = ["sns:Publish"]
     resources = [aws_sns_topic.failures.arn]
   }
+
+  statement {
+    actions   = ["bedrock:InvokeModel"]
+    resources = ["arn:aws:bedrock:${var.region}::foundation-model/${local.triage_model}"]
+  }
 }
 
 data "aws_iam_policy_document" "schedule_trust" {

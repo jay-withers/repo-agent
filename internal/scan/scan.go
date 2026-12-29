@@ -1,5 +1,5 @@
 // Package scan is the job. Reconcile runs before triage, so a suppressed
-// finding is never sent to DeepSeek. State is saved last, and only if the
+// finding is never sent to the model. State is saved last, and only if the
 // email was sent: a failed send must not record findings as seen.
 package scan
 
@@ -54,10 +54,7 @@ func Run(client *http.Client, sendEmail bool) (model.ScanResult, error) {
 	log.Info(fmt.Sprintf("%d finding(s): %d new, %d resolved, %d suppressed",
 		len(reconciled.Findings), len(reconciled.New()), len(reconciled.Resolved), len(reconciled.Suppressed)))
 
-	triaged, err := llm.Triage(client, reconciled.Findings, repos)
-	if err != nil {
-		return model.ScanResult{}, err
-	}
+	triaged := llm.Triage(reconciled.Findings, repos)
 
 	tag := "unknown"
 	if v, ok := os.LookupEnv("IMAGE_TAG"); ok {

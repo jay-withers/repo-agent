@@ -281,7 +281,7 @@ func TestReleasesShippedThisWeekAreListedButNeverSentOrSaved(t *testing.T) {
 		len(result.Shipped[0].Releases) != 1 || result.Shipped[0].Releases[0].URL != url {
 		t.Errorf("shipped %+v", result.Shipped)
 	}
-	if got.prompt == "" || strings.Contains(got.prompt, url) || strings.Contains(string(store.saved), url) {
+	if asked.prompt == "" || strings.Contains(asked.prompt, url) || strings.Contains(string(store.saved), url) {
 		t.Error("a shipped release reached the prompt or the state")
 	}
 }
@@ -438,16 +438,16 @@ func TestASecretScanningAlertsValueAndLocationGoNowhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.prompt == "" || store.saved == nil || len(got.email) == 0 || logged.Len() == 0 {
+	if asked.prompt == "" || store.saved == nil || len(got.email) == 0 || logged.Len() == 0 {
 		t.Fatal("nothing to look through")
 	}
 	for name, text := range map[string]string{"result": string(snapshot), "digest": digest.Text(result) + digest.HTML(result),
-		"email": string(email), "prompt": got.prompt, "state": string(store.saved), "log": logged.String()} {
+		"email": string(email), "prompt": asked.prompt, "state": string(store.saved), "log": logged.String()} {
 		if strings.Contains(text, "LEAK") {
 			t.Errorf("the secret or its location reached the %s", name)
 		}
 	}
-	if strings.Contains(got.prompt, "Leaked Kind") || strings.Contains(string(store.saved), "Leaked Kind") {
+	if strings.Contains(asked.prompt, "Leaked Kind") || strings.Contains(string(store.saved), "Leaked Kind") {
 		t.Error("the secret type reached the prompt or the state")
 	}
 }
@@ -465,11 +465,11 @@ func TestARepositoryWithALeakedSecretSendsNoFileContentsToTheModel(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findingsOf(result, "security.open_secret_scanning_alerts")) != 1 || got.prompt == "" {
+	if len(findingsOf(result, "security.open_secret_scanning_alerts")) != 1 || asked.prompt == "" {
 		t.Fatal("nothing to look through")
 	}
-	if i := strings.Index(got.prompt, "LEAK"); i >= 0 {
-		t.Errorf("a file's contents reached the prompt: …%s…", got.prompt[max(0, i-80):min(len(got.prompt), i+40)])
+	if i := strings.Index(asked.prompt, "LEAK"); i >= 0 {
+		t.Errorf("a file's contents reached the prompt: …%s…", asked.prompt[max(0, i-80):min(len(asked.prompt), i+40)])
 	}
 	if !strings.Contains(digest.Text(result), "LEAK-dockerfile") {
 		t.Error("the email still quotes what the check found")
@@ -563,7 +563,7 @@ func TestOneFailedBatchOrNullAliasCostsOnlyItsOwnRepositories(t *testing.T) {
 				}
 			}
 			for _, repo := range tc.unread {
-				if strings.Contains(got.prompt, `"repo":"`+repo+`","description"`) {
+				if strings.Contains(asked.prompt, `"repo":"`+repo+`","description"`) {
 					t.Errorf("%s was described to the model from data never read", repo)
 				}
 			}

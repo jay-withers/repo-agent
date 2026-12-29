@@ -24,4 +24,3 @@ read -rp "GITHUB-APP-PRIVATE-KEY, path to the .pem file, Enter to skip: " pem
 
 ask RESEND-API-KEY "Resend API key"
 ask DIGEST-EMAIL-TO "address the digest goes to"
-ask DEEPSEEK-API-KEY "optional, DeepSeek API key"

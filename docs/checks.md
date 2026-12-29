@@ -48,7 +48,7 @@ That is exactly the "configured but not working" gap this agent exists for.
   cost the alerts, nor the reverse
   ([unread repositories](design.md#github-api)).
 - **One finding per repository**, graded by the worst alert, naming rule ids and
-  counts and **never file paths** — findings go to DeepSeek, and the location of
+  counts and **never file paths** — findings go to the model, and the location of
   an unfixed vulnerability is the part to keep out of that prompt.
   `test_the_detail_never_names_a_file` pins it.
 
@@ -253,7 +253,7 @@ in the same week**: the two must agree, and the tests mirror factory's
 - **One low finding per repository** naming each rule id and its reason in
   factory's words, the first ten, then "and N more". The title lists the
   distinct rule ids.
-- **DeepSeek sees only the rule ids and their counts.** The reasons name
+- **The model sees only the rule ids and their counts.** The reasons name
   workflow files, jobs, Terraform paths and module sources, so the finding
   carries a `PromptDetail` the prompt sends instead; the email keeps the
   full detail. A module source is quoted without its userinfo or query
@@ -422,7 +422,7 @@ one page of open issues answers these:
   only when it is titled *Dependency Dashboard* and authored by Renovate, and
   the checks pass on only the problem lines and update titles (HTML comments
   and checkboxes stripped, "create all" buttons dropped), never the rest of
-  the Dashboard: findings go to DeepSeek.
+  the Dashboard: findings go to the model.
 
 `renovate.gone_quiet` (low) catches the repository that worked and then
 stopped, which `never_opened_a_pr` cannot see by design. The detail query reads
@@ -472,12 +472,9 @@ other open PR and the queue drains at one per Renovate run.
 The cron is now `0 18 * * 0` — Sunday evening, the point of **maximum** drain,
 six days after the burst rather than one hour into it. A Renovate PR still open
 then has genuinely failed to merge, which is the only thing this check ever
-wanted to know. The digest still arrives for Monday morning. Two side effects
+wanted to know. The digest still arrives for Monday morning. One side effect
 worth knowing:
 
-- **Sunday is off-peak for DeepSeek**, which bills peak rates on weekdays only,
-  so triage now costs half what it did. That was not the reason to move and is
-  not a reason to move back.
 - **`BacklogMinAgeDays` is coupled to the cron.** At `0 7 * * 1` it had to be
   a week or every healthy repository read as backlogged; on Sunday it is 2,
   because a batch that never merged is six days old when the scan sees it.

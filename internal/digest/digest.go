@@ -63,14 +63,6 @@ func flags(repo model.RepoSnapshot) []string {
 	return f
 }
 
-// lowBalance warns before an empty account silently ends triage.
-func lowBalance(r model.ScanResult) string {
-	if r.Usage == nil || !r.Usage.LowBalance || r.Usage.BalanceUSD == nil {
-		return ""
-	}
-	return "DeepSeek balance is $" + *r.Usage.BalanceUSD + ": triage stops when it runs out. Top it up."
-}
-
 func unreadRepos(r model.ScanResult) []string {
 	var names []string
 	for _, repo := range sortedRepos(r) {
@@ -101,9 +93,6 @@ func andMore(x model.Shipped) string {
 // Text is the plain-text body, and what `repoagent render` prints.
 func Text(r model.ScanResult) string {
 	var lines []string
-	if banner := lowBalance(r); banner != "" {
-		lines = append(lines, banner, "")
-	}
 	lines = append(lines, fmt.Sprintf("Scanned %d repositories.", len(r.Repos)), "")
 	if notice := unreadNotice(r); notice != "" {
 		lines = append(lines, notice, "")
@@ -192,30 +181,17 @@ func Text(r model.ScanResult) string {
 	return strings.Join(lines, "\n")
 }
 
-// TriageFooter's cost is an estimate (so `~`); the balance is DeepSeek's own.
+// TriageFooter's cost is an estimate, so `~`.
 func TriageFooter(u model.TriageUsage) string {
-	// No call was made or it failed: only the balance was read.
-	if u.Model == "" {
-		balance := "unknown"
-		if u.BalanceUSD != nil {
-			balance = *u.BalanceUSD
-		}
-		return "DeepSeek $" + balance + " left"
+	if u.Failed {
+		return "triage " + u.Model + " failed, so there is no commentary this week"
 	}
 	parts := []string{
 		"triage " + u.Model,
-		fmt.Sprintf("%s in (%s cached) / %s out", pyfmt.Thousands(u.PromptTokens()),
-			pyfmt.Thousands(u.CacheHitTokens), pyfmt.Thousands(u.CompletionTokens)),
+		fmt.Sprintf("%s in / %s out", pyfmt.Thousands(u.PromptTokens), pyfmt.Thousands(u.CompletionTokens)),
 	}
 	if u.CostUSD != nil {
-		peak := ""
-		if u.Peak {
-			peak = " peak"
-		}
-		parts = append(parts, fmt.Sprintf("~$%.4f%s", *u.CostUSD, peak))
-	}
-	if u.BalanceUSD != nil {
-		parts = append(parts, "$"+*u.BalanceUSD+" left")
+		parts = append(parts, fmt.Sprintf("~$%.4f", *u.CostUSD))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -244,11 +220,9 @@ func HTML(r model.ScanResult) string {
 	}
 
 	banner := ""
-	for _, text := range []string{lowBalance(r), unreadNotice(r)} {
-		if text != "" {
-			banner += "<p style='background:#fff4e5; border-left:3px solid #e69500; " +
-				"padding:8px 12px; margin:0 0 12px'>" + esc(text) + "</p>"
-		}
+	if text := unreadNotice(r); text != "" {
+		banner = "<p style='background:#fff4e5; border-left:3px solid #e69500; " +
+			"padding:8px 12px; margin:0 0 12px'>" + esc(text) + "</p>"
 	}
 
 	shipped := ""
