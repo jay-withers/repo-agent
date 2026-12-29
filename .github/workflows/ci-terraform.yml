@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: jay-withers/workflows/.github/workflows/terraform.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
+    uses: jay-withers/workflows/.github/workflows/terraform.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
 
   # Not always(): if validate failed, init would fail here too and the plan would add nothing.
   plan:
@@ -24,10 +24,11 @@ jobs:
       id-token: write
       contents: read
       pull-requests: write # the plan comment
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
     with:
       environment: dev
       cloud: aws
+    secrets: inherit
 
   # Required check: the shared workflow's gate covers only what runs inside it.
   # Skipped counts as success, so a PR touching no Terraform passes.

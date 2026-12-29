@@ -44,7 +44,7 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_alert_email_address"></a> [alert\_email\_address](#input\_alert\_email\_address) | Where a failed run is emailed. From TF\_VAR\_alert\_email\_address (a GitHub environment variable in CI), never a committed tfvars: this repository is public. | `string` | n/a | yes |
+| <a name="input_alert_email_address"></a> [alert\_email\_address](#input\_alert\_email\_address) | Where a failed run is emailed. From TF\_VAR\_alert\_email\_address (a GitHub environment secret in CI), never a committed tfvars: this repository is public. | `string` | n/a | yes |
 | <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment. Drives resource naming. | `string` | n/a | yes |
 | <a name="input_project_name"></a> [project\_name](#input\_project\_name) | Project name included in every resource name. aws-landingzone's deploy role is scoped to it. | `string` | `"repoagent"` | no |
 | <a name="input_region"></a> [region](#input\_region) | AWS region. | `string` | `"eu-west-2"` | no |
