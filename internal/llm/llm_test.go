@@ -3,12 +3,15 @@ package llm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
@@ -155,6 +158,41 @@ func TestPingFailsWhenTheModelMayNotBeCalled(t *testing.T) {
 	}
 	if !strings.Contains(*asked, `"maxTokens":1`) || strings.Contains(*asked, `"maxTokens":10`) {
 		t.Errorf("a ping asks for one token: %s", *asked)
+	}
+}
+
+func TestPingForgivesAModelThatIsOnlyBusy(t *testing.T) {
+	restore := Converse
+	t.Cleanup(func() { Converse = restore })
+	for name, c := range map[string]struct {
+		err  error
+		pass bool
+	}{
+		"throttled":    {&types.ThrottlingException{}, true},
+		"not ready":    {&types.ModelNotReadyException{}, true},
+		"timed out":    {&types.ModelTimeoutException{}, true},
+		"unavailable":  {&types.ServiceUnavailableException{}, true},
+		"slow":         {fmt.Errorf("canceled: %w", context.DeadlineExceeded), true},
+		"denied":       {&types.AccessDeniedException{}, false},
+		"unknown":      {&types.ResourceNotFoundException{}, false},
+		"bad request":  {&types.ValidationException{}, false},
+		"unconfigured": {errors.New("no credentials"), false},
+	} {
+		isolate(t, modelID)
+		Converse = func(context.Context, string, string, string, int32) (Answer, error) { return Answer{}, c.err }
+		if err := Ping(); (err == nil) != c.pass {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAFencedReplyIsStillRead(t *testing.T) {
+	isolate(t, modelID)
+	for _, text := range []string{"```json\n{\"summary\": \"s\"}\n```", "Here it is:\n{\"summary\": \"s\"}\n"} {
+		answers(t, Answer{StopReason: "end_turn", Text: text}, nil)
+		if out := Triage(findings, repos); out.Summary != "s" || out.Usage.Failed {
+			t.Errorf("%q: %+v", text, out)
+		}
 	}
 }
 

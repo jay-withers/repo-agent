@@ -186,7 +186,8 @@ aws-landingzone's boundary allows only the gpt-oss models: another one needs a
 change there, applied by hand, before this repo's.
 
 `selfcheck` asks the model for one token, because a missing permission would
-otherwise show only in Sunday's digest.
+otherwise show only in Sunday's digest. A busy or slow model passes, so an outage
+can't roll back a good release.
 
 ### Cost in the footer
 

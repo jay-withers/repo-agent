@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
@@ -43,7 +44,10 @@ var Prices = map[string][2]float64{
 	"openai.gpt-oss-20b-1:0":  {0.11, 0.47},
 }
 
-const callTimeout = 3 * time.Minute
+const (
+	callTimeout = 3 * time.Minute
+	pingTimeout = 30 * time.Second
+)
 
 // MaxSuggestions is enforced here, not trusted to the prompt.
 const MaxSuggestions = 4
@@ -235,15 +239,35 @@ var Converse = func(ctx context.Context, modelID, system, prompt string, maxToke
 }
 
 // Ping proves the deployed function may call its model, for a one-token reply.
+// A model that is only busy passes: it must not roll back a good release.
 func Ping() error {
 	modelID := settings.Get().TriageModel
 	if modelID == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
 	defer cancel()
 	_, err := Converse(ctx, modelID, "Reply with ok.", "ok", 1)
+	if err != nil && isTransient(err) {
+		log.Warn(fmt.Sprintf("the triage model is busy, not checked: %s", err))
+		return nil
+	}
 	return err
+}
+
+func isTransient(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var api smithy.APIError
+	if !errors.As(err, &api) {
+		return false
+	}
+	switch api.ErrorCode() {
+	case "ThrottlingException", "ModelNotReadyException", "ModelTimeoutException":
+		return true
+	}
+	return api.ErrorFault() == smithy.FaultServer
 }
 
 // Triage reorders findings and summarises them, or passes them through unchanged:
@@ -318,8 +342,17 @@ func ask(modelID, prompt string) (Reply, model.TriageUsage, error) {
 	default:
 		return Reply{}, usage, fmt.Errorf("reply stopped early: %s", answer.StopReason)
 	}
-	reply, err := ParseReply(answer.Text)
+	reply, err := ParseReply(jsonObject(answer.Text))
 	return reply, usage, err
+}
+
+// jsonObject drops a code fence or a line of prose around the object: nothing makes the model send JSON alone.
+func jsonObject(text string) string {
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	if start < 0 || end < start {
+		return text
+	}
+	return text[start : end+1]
 }
 
 // Usage has no cost for a model missing from Prices.
