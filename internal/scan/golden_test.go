@@ -24,6 +24,7 @@ import (
 	"github.com/jay-withers/repo-agent/internal/digest"
 	"github.com/jay-withers/repo-agent/internal/fetch"
 	"github.com/jay-withers/repo-agent/internal/github"
+	"github.com/jay-withers/repo-agent/internal/llm"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
 	"github.com/jay-withers/repo-agent/internal/state"
@@ -59,13 +60,15 @@ type fixture struct {
 	DetailFails []string        `json:"-"`
 	PriorState  json.RawMessage `json:"prior_state"`
 	EmailTo     *string         `json:"email_to"`
-	DeepSeek    *struct {
-		Reply   json.RawMessage `json:"reply"`
-		Model   string          `json:"model"`
-		Usage   json.RawMessage `json:"usage"`
-		Balance json.RawMessage `json:"balance"`
-	} `json:"deepseek"`
+	Triage      *struct {
+		Reply            json.RawMessage `json:"reply"`
+		PromptTokens     int             `json:"prompt_tokens"`
+		CompletionTokens int             `json:"completion_tokens"`
+	} `json:"triage"`
 }
+
+// asked is what the fake model was last sent; setupScenario clears it.
+var asked struct{ system, prompt string }
 
 var (
 	keyOnce sync.Once
@@ -109,8 +112,6 @@ func (m *memStore) Write(_ context.Context, data []byte) error {
 
 type captured struct {
 	detailQuery  string
-	prompt       string
-	systemPrompt string
 	email        map[string]any
 	emailStatus  int
 	freezeReads  int
@@ -231,20 +232,6 @@ func (tr transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return reply(200, map[string]any{"data": data}), nil
 		}
-	case "api.deepseek.com":
-		switch path {
-		case "/chat/completions":
-			messages, _ := body["messages"].([]any)
-			tr.got.systemPrompt, _ = messages[0].(map[string]any)["content"].(string)
-			tr.got.prompt, _ = messages[1].(map[string]any)["content"].(string)
-			return reply(200, map[string]any{
-				"model":   fx.DeepSeek.Model,
-				"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": string(fx.DeepSeek.Reply)}}},
-				"usage":   fx.DeepSeek.Usage,
-			}), nil
-		case "/user/balance":
-			return reply(200, fx.DeepSeek.Balance), nil
-		}
 	case "api.resend.com":
 		tr.got.email = body
 		if tr.got.emailStatus != 0 {
@@ -322,15 +309,23 @@ func setupScenario(t *testing.T, fx fixture) *memStore {
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", testKey(t))
 	t.Setenv("RESEND_API_KEY", "re_test")
 	t.Setenv("SSM_PARAMETER_PREFIX", "")
-	for _, name := range []string{"DIGEST_EMAIL_TO", "DEEPSEEK_API_KEY", "IMAGE_TAG", "STATE_TABLE"} {
+	for _, name := range []string{"DIGEST_EMAIL_TO", "TRIAGE_MODEL", "IMAGE_TAG", "STATE_TABLE"} {
 		t.Setenv(name, "")
 		_ = os.Unsetenv(name)
 	}
 	if fx.EmailTo != nil {
 		t.Setenv("DIGEST_EMAIL_TO", *fx.EmailTo)
 	}
-	if fx.DeepSeek != nil {
-		t.Setenv("DEEPSEEK_API_KEY", "sk-test")
+	if fx.Triage != nil {
+		t.Setenv("TRIAGE_MODEL", "openai.gpt-oss-120b-1:0")
+	}
+	converse := llm.Converse
+	t.Cleanup(func() { llm.Converse = converse })
+	asked.system, asked.prompt = "", ""
+	llm.Converse = func(_ context.Context, _, system, prompt string, _ int32) (llm.Answer, error) {
+		asked.system, asked.prompt = system, prompt
+		return llm.Answer{Text: string(fx.Triage.Reply), StopReason: "end_turn",
+			PromptTokens: fx.Triage.PromptTokens, CompletionTokens: fx.Triage.CompletionTokens}, nil
 	}
 	if fx.ImageTag != nil {
 		t.Setenv("IMAGE_TAG", *fx.ImageTag)
@@ -382,8 +377,8 @@ func runGolden(t *testing.T, scenario string) {
 			t.Errorf("%s/%s: the scan produced one and there is no golden file", scenario, name)
 		}
 	}
-	expect("prompt.json", got.prompt)
-	expect("system_prompt.txt", got.systemPrompt)
+	expect("prompt.json", asked.prompt)
+	expect("system_prompt.txt", asked.system)
 	expect("detail_query.graphql", got.detailQuery)
 	expect("state.json", string(store.saved))
 }

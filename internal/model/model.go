@@ -254,20 +254,15 @@ func (f Finding) ID() string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// TriageUsage is one triage call's use. CostUSD is estimated; BalanceUSD is DeepSeek's.
+// TriageUsage is one triage call's use. CostUSD is estimated, and nil when unknown.
 type TriageUsage struct {
 	Model            string
-	CacheHitTokens   int
-	CacheMissTokens  int
+	PromptTokens     int
 	CompletionTokens int
-	Peak             bool
 	CostUSD          *float64
-	BalanceUSD       *string
-	LowBalance       bool
+	// The call gave no usable reply, so the digest has no commentary.
+	Failed bool
 }
-
-// PromptTokens is hit plus miss.
-func (u TriageUsage) PromptTokens() int { return u.CacheHitTokens + u.CacheMissTokens }
 
 // Suggestion is the model's opinion: never counted, never written to state.
 type Suggestion struct {

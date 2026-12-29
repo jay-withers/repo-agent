@@ -18,6 +18,7 @@ import (
 	"github.com/jay-withers/repo-agent/internal/digest"
 	"github.com/jay-withers/repo-agent/internal/fetch"
 	"github.com/jay-withers/repo-agent/internal/github"
+	"github.com/jay-withers/repo-agent/internal/llm"
 	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/pyfmt"
@@ -294,7 +295,7 @@ func restore(stdin io.Reader, force bool) error {
 // selfSecrets: add one here when the scan starts reading it.
 var (
 	selfSecrets         = []string{"GITHUB-APP-ID", "GITHUB-APP-PRIVATE-KEY", "RESEND-API-KEY"}
-	selfOptionalSecrets = []string{"DIGEST-EMAIL-TO", "DEEPSEEK-API-KEY"}
+	selfOptionalSecrets = []string{"DIGEST-EMAIL-TO"}
 )
 
 type selfCheck struct {
@@ -322,6 +323,7 @@ func selfChecks() []selfCheck {
 	return append(checks,
 		// A real call: the App's key, its installation and GitHub all work.
 		selfCheck{"github app token", func() error { _, err := github.Token(fetch.NewClient()); return err }},
+		selfCheck{"triage model", llm.Ping},
 		selfCheck{"storage", func() error { _, err := state.Load(); return err }},
 	)
 }

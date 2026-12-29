@@ -37,7 +37,7 @@ func writeDotenv(t *testing.T, text string) {
 func TestDefaults(t *testing.T) {
 	isolate(t)
 	s := Get()
-	if s.DeepSeekModel != "deepseek-flash" || s.GitHubAPIURL != "https://api.github.com" || s.CatalogueRepo != "jay-withers/github-repos" ||
+	if s.TriageModel != "" || s.GitHubAPIURL != "https://api.github.com" || s.CatalogueRepo != "jay-withers/github-repos" ||
 		s.SharedWorkflowsRepo != "jay-withers/workflows" {
 		t.Errorf("defaults: %+v", s)
 	}
@@ -48,14 +48,14 @@ func TestDefaults(t *testing.T) {
 
 func TestEnvironmentBeatsDotenvAndEmptyStillCounts(t *testing.T) {
 	isolate(t)
-	writeDotenv(t, "STATE_TABLE=from-dotenv\nDEEPSEEK_MODEL=from-dotenv\nIGNORE_TOPICS= A, ,b \n")
+	writeDotenv(t, "STATE_TABLE=from-dotenv\nTRIAGE_MODEL=from-dotenv\nIGNORE_TOPICS= A, ,b \n")
 	t.Setenv("STATE_TABLE", "")
 	s := Get()
 	if s.StateTable != "" {
 		t.Errorf("an explicit empty variable must beat .env, got %q", s.StateTable)
 	}
-	if s.DeepSeekModel != "from-dotenv" {
-		t.Errorf(".env beats the default, got %q", s.DeepSeekModel)
+	if s.TriageModel != "from-dotenv" {
+		t.Errorf(".env beats the default, got %q", s.TriageModel)
 	}
 	topics := s.IgnoredTopics()
 	if !topics["a"] || !topics["b"] || len(topics) != 2 {
@@ -189,7 +189,7 @@ func TestOptionalSecretAbsentIsEmptyButBrokenIsAnError(t *testing.T) {
 	if v, err := OptionalSecret("DIGEST-EMAIL-TO"); v != "" || err != nil {
 		t.Errorf("absent: %q %v", v, err)
 	}
-	if _, err := OptionalSecret("DEEPSEEK-API-KEY"); err == nil {
+	if _, err := OptionalSecret("OTHER"); err == nil {
 		t.Error("a broken credential must not look like not configured")
 	}
 	if _, err := Secret("RESEND-API-KEY"); err == nil {

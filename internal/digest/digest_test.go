@@ -8,35 +8,6 @@ import (
 	"github.com/jay-withers/repo-agent/internal/model"
 )
 
-func withBalance(low bool) model.ScanResult {
-	return model.ScanResult{ImageTag: "v1", Usage: &model.TriageUsage{Model: "deepseek-flash",
-		BalanceUSD: model.Ptr("0.42"), LowBalance: low}}
-}
-
-const banner = "DeepSeek balance is $0.42: triage stops when it runs out. Top it up."
-
-func TestALowBalanceLeadsTheDigest(t *testing.T) {
-	r := withBalance(true)
-	if text := Text(r); !strings.HasPrefix(text, banner+"\n\nScanned 0 repositories.") {
-		t.Errorf("text starts %q", text[:min(120, len(text))])
-	}
-	html := HTML(r)
-	if i, j := strings.Index(html, banner), strings.Index(html, "Scanned <strong>"); i < 0 || i > j {
-		t.Errorf("html %s", html)
-	}
-	if strings.Contains(Subject(r), "balance") {
-		t.Error("the subject is unchanged")
-	}
-}
-
-func TestABalanceThatIsNotLowHasNoBanner(t *testing.T) {
-	for name, r := range map[string]model.ScanResult{"healthy": withBalance(false), "no triage": {ImageTag: "v1"}} {
-		if strings.Contains(Text(r), "triage stops") || strings.Contains(HTML(r), "triage stops") {
-			t.Errorf("%s: banner shown", name)
-		}
-	}
-}
-
 func shipped() model.ScanResult {
 	at := model.Ptr(time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
 	return model.ScanResult{
@@ -75,8 +46,16 @@ func TestNothingShippedLeavesTheSectionOut(t *testing.T) {
 	}
 }
 
-func TestTheFooterOfARunWithNoTriageCallGivesOnlyTheBalance(t *testing.T) {
-	if got := TriageFooter(model.TriageUsage{BalanceUSD: model.Ptr("0.00"), LowBalance: true}); got != "DeepSeek $0.00 left" {
+func TestTheFooterSaysWhenTriageFailed(t *testing.T) {
+	r := model.ScanResult{ImageTag: "v1", Usage: &model.TriageUsage{Model: "m", Failed: true}}
+	want := "triage m failed, so there is no commentary this week"
+	if !strings.HasSuffix(Text(r), "\n"+want) || !strings.Contains(HTML(r), want) {
+		t.Errorf("text:\n%s\nhtml %s", Text(r), HTML(r))
+	}
+}
+
+func TestTheFooterLeavesOutAnUnknownCost(t *testing.T) {
+	if got := TriageFooter(model.TriageUsage{Model: "m", PromptTokens: 1234, CompletionTokens: 5}); got != "triage m · 1,234 in / 5 out" {
 		t.Errorf("got %q", got)
 	}
 }

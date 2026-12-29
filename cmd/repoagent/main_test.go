@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/jay-withers/repo-agent/internal/github"
+	"github.com/jay-withers/repo-agent/internal/llm"
 	"github.com/jay-withers/repo-agent/internal/logging"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
@@ -283,6 +284,25 @@ func TestSelfcheckFailsWhenTheStateCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestSelfcheckFailsWhenTheModelMayNotBeCalled(t *testing.T) {
+	lambdaEstate(t, &memStore{})
+	t.Setenv("TRIAGE_MODEL", "m")
+	settings.Reset()
+	restore := llm.Converse
+	t.Cleanup(func() { llm.Converse = restore })
+	var refused error
+	llm.Converse = func(context.Context, string, string, string, int32) (llm.Answer, error) { return llm.Answer{}, refused }
+	if err := selfcheck(); err != nil {
+		t.Errorf("a model that answers is fine: %v", err)
+	}
+	refused = errors.New("AccessDeniedException")
+	var out bytes.Buffer
+	slog.SetDefault(slog.New(logging.NewHandler(&out, "INFO", "repoagent")))
+	if err := selfcheck(); err == nil || !strings.Contains(out.String(), "FAIL triage model: AccessDeniedException") {
+		t.Errorf("%v: %s", err, out.String())
+	}
+}
+
 func useTransport(t *testing.T, rt http.RoundTripper) {
 	t.Helper()
 	restore := http.DefaultTransport
@@ -331,7 +351,7 @@ func lambdaEstate(t *testing.T, store state.Store) *fakeEstate {
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", testKey(t))
 	t.Setenv("RESEND_API_KEY", "re")
 	t.Setenv("DIGEST_EMAIL_TO", "a@example.com")
-	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("TRIAGE_MODEL", "")
 	estate := &fakeEstate{}
 	useTransport(t, estate)
 	return estate

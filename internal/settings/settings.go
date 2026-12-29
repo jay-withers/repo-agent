@@ -27,9 +27,8 @@ type Settings struct {
 	SSMParameterPrefix string
 	GitHubAPIURL       string
 	GitHubGraphQLURL   string
-	DeepSeekAPIURL     string
-	// `deepseek-chat` is an undocumented alias for it that can be withdrawn without notice.
-	DeepSeekModel string
+	// The Bedrock model that triages. Empty switches triage off.
+	TriageModel string
 	// Comma-separated topics whose repositories are skipped entirely.
 	IgnoreTopics  string
 	CatalogueRepo string
@@ -93,8 +92,7 @@ func Get() Settings {
 			SSMParameterPrefix:  get("SSM_PARAMETER_PREFIX", ""),
 			GitHubAPIURL:        get("GITHUB_API_URL", "https://api.github.com"),
 			GitHubGraphQLURL:    get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql"),
-			DeepSeekAPIURL:      get("DEEPSEEK_API_URL", "https://api.deepseek.com"),
-			DeepSeekModel:       get("DEEPSEEK_MODEL", "deepseek-flash"),
+			TriageModel:         get("TRIAGE_MODEL", ""),
 			IgnoreTopics:        get("IGNORE_TOPICS", "no-scan,tutorial"),
 			CatalogueRepo:       get("CATALOGUE_REPO", "jay-withers/github-repos"),
 			CataloguePath:       get("CATALOGUE_PATH", "terraform/terraform.tfvars"),

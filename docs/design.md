@@ -24,7 +24,7 @@ it is resolved no check produces it, so nothing else describes it.
   been true (from a GitHub timestamp), the other how long we have known. Merging
   them would claim a missing LICENCE appeared the day the agent first ran.
 - **Reconcile runs before triage**, so a suppressed finding never reaches
-  DeepSeek: no point paying to prioritise something that will not be printed.
+  the model: no point paying to prioritise something that will not be printed.
 - **State is saved last, after the email, and only if it was sent.** A run that
   failed to send must not record its findings as seen, or the retry reports
   nothing as new. `render` never saves at all — otherwise `make run` twice would
@@ -107,12 +107,11 @@ secrets then resolve through your own `aws login`, and no private key is written
 to disk.
 
 Secrets in use: `GITHUB-APP-ID`, `GITHUB-APP-PRIVATE-KEY`, `DIGEST-EMAIL-TO`,
-`RESEND-API-KEY`, `DEEPSEEK-API-KEY`.
+`RESEND-API-KEY`.
 
-`DEEPSEEK-API-KEY` is read with `settings.OptionalSecret`, not `Secret`, so its
-absence switches triage off rather than failing the run, as `DIGEST-EMAIL-TO`'s
-switches the email off. That keeps `make run` working with no DeepSeek account,
-and adding the key needs no redeploy. **`DIGEST-EMAIL-TO` must be plain ASCII**:
+`DIGEST-EMAIL-TO` is read with `settings.OptionalSecret`, not `Secret`, so its
+absence switches the email off rather than failing the run. The model needs no
+key: the function's own role may call it. **`DIGEST-EMAIL-TO` must be plain ASCII**:
 Resend rejects a `to` containing anything else with a 422, and market-agent lost
 a day's summary to a value pasted with curly quotes.
 
@@ -152,13 +151,10 @@ Invented repository names are dropped exactly as invented finding ids are, and
 which is the one thing this section must not do. The prompt lists the checks that
 already exist so the model does not re-suggest them.
 
-**Reasoning tokens count against `MAX_OUTPUT_TOKENS` and are billed as output.**
-1,500 was comfortable until suggestions were added, at which point the model
-reasoned harder, hit the cap mid-JSON, and every run degraded to "triage failed"
-with a validation error about a missing brace. The cap is now 4,000 and `_ask`
-checks `finish_reason == "length"` first, so a truncation says so instead of
-looking like malformed JSON. Output roughly quadrupled in cost — still under half
-a cent.
+**Reasoning tokens count against `MaxOutputTokens` and are billed as output.**
+At 4,000, one trial reply in three was all reasoning and no answer, so the cap is
+10,000 and reasoning effort is low. `ask` checks for a `max_tokens` stop first, so
+a truncation says so instead of looking like malformed JSON.
 
 This is the market-agent lesson in `internal/digest` applied structurally: given a
 count and no table, a model will accurately report from what it was given that
@@ -167,53 +163,38 @@ prompt. Triage failure is caught and logged — the digest goes out unordered
 with no commentary, because the findings are the product and the prose is
 decoration.
 
-**DeepSeek, not Anthropic.** The API is OpenAI-compatible, so the integration
-is one `fetch.post_json` and the SDK this repo once planned for was never
-added. Two consequences worth holding on to: DeepSeek is China-hosted and its
-terms permit training on inputs, so `llm.PROMPT_FILE_BUDGET` is a privacy
-control as much as a cost one; and only repositories that actually have a
-finding get context in the prompt.
+### gpt-oss on Bedrock
 
-`deepseek-flash` rather than `deepseek-v4-pro` — ordering a list someone else
-established is not a reasoning problem, and the pro model's thinking tokens bill
-as output.
+Triage used DeepSeek until December 2026. That is China-hosted and its terms
+permit training on inputs, so it moved to the cloud the app runs on: Bedrock in
+London, where a call stays in the region, Amazon doesn't train on it, and the
+function's role replaces an API key. The prompt's file budgets and withheld
+details stay, as privacy and cost controls.
 
-**Not `deepseek-chat`.** That was the first default here and it works, but it
-appears in neither `GET /models` nor the pricing page: it is an undocumented
-alias that resolves to `deepseek-flash`, which the response's own `model` field
-reports. An alias nobody documents can be withdrawn without notice, and this job
-would find out on a Monday. `llm._usage` records the model the API *served*, not
-the one asked for, so a cost is never attributed to the wrong thing.
+The model is OpenAI's open-weight `gpt-oss-120b`, chosen by running the golden
+fixture's prompt (38 made-up findings) through each candidate in December 2026:
 
-### Cost and balance in the footer
+| Model | Result | Cost a run |
+|---|---|---|
+| Nova Micro | ranked 1 of 38 findings | |
+| Nova Lite | ranked 10 to 32, invented ids, fenced its JSON | |
+| gpt-oss-20b | ranked 35 to 38, but 1 reply in 8 was invalid | $0.0009 |
+| **gpt-oss-120b** | 8 of 8 valid, ranked 34 to 38, no invented ids | $0.002 |
 
-The digest footer carries `triage <model> · <in> (<cached>) / <out> · ~$<cost> ·
-$<balance> left`. Two different kinds of number, deliberately marked differently:
+Findings it leaves out are appended, so a short ranking costs little.
+aws-landingzone's boundary allows only the gpt-oss models: another one needs a
+change there, applied by hand, before this repo's.
 
-- **The cost is an estimate**, prefixed `~`, computed from
-  `llm.PRICES_USD_PER_MTOK` — a hand-maintained copy of someone else's price
-  list, checked 2026-09-19. It will go stale silently.
-- **The balance is not**, because it comes from `GET /user/balance`. That is the
-  number to trust, and the reason the extra weekly request is worth making: a
-  job that quietly stops triaging on a 402 is exactly the silent failure this
-  agent exists to catch. Below `LowBalanceUSD` it logs a warning and the
-  digest opens with a line giving the balance (`TriageUsage.LowBalance`); the
-  subject does not change. The balance is also read when the call fails or
-  there is nothing to triage, since a 402 is when it matters most; the footer
-  then gives only the balance.
+`selfcheck` asks the model for one token, because a missing permission would
+otherwise show only in Sunday's digest.
 
-Cache hits cost **fifty times less** than misses, so the two are tracked
-separately rather than as one `prompt_tokens`. Where a response omits the
-breakdown everything counts as a miss, which over-estimates.
+### Cost in the footer
 
-**Peak rates double everything**, and DeepSeek's peak window is 01:00-04:00 and
-06:00-10:00 UTC on weekdays — and the scan's `0 18 * * 0` cron sits outside
-them, because weekends are off-peak in full. It used to run `0 7 * * 1`, inside
-the second window and billed at double; the schedule moved to measure Renovate
-honestly, not to save a cost measured in tenths of a cent, and the halving came
-free.
-Chinese public holidays are also off-peak and are **not** modelled, so a run on
-one is over-costed.
+The digest footer carries `triage <model> · <in> / <out> · ~$<cost>`. The cost is
+an estimate from `llm.Prices`, London prices copied by hand in December 2026, and
+it will go stale silently. A model with no price there shows no cost. A failed
+call is named in the footer, since the digest would otherwise just lose its
+commentary without saying why.
 
 ## GitHub API
 
@@ -342,14 +323,14 @@ the Terraform and the required checks never moved.
 - the state blob's JSON, so suppressions and first-seen dates survive the
   cutover;
 - the CLI, the image name and the `ENTRYPOINT`;
-- the DeepSeek prompt, byte for byte;
+- the model's prompt, byte for byte;
 - the GraphQL query.
 
 The decisions behind it:
 
 - **Parity is proven, not argued.** `testdata/golden/<scenario>/fixture.json`
   describes the whole outside world: the installation, every REST and GraphQL
-  answer, DeepSeek's reply, the prior state and the clock. Between them, the
+  answer, the model's reply, the prior state and the clock. Between them, the
   fixtures fire every check, and cover:
 
   - the tri-states;

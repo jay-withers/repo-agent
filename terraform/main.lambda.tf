@@ -30,6 +30,7 @@ resource "aws_lambda_function" "scan" {
       ENVIRONMENT          = var.environment
       SSM_PARAMETER_PREFIX = local.parameter_prefix
       STATE_TABLE          = aws_dynamodb_table.state.name
+      TRIAGE_MODEL         = local.triage_model
     }
   }
 

@@ -1008,7 +1008,7 @@
     }
   },
   "email_to": "someone@example.com",
-  "deepseek": {
+  "triage": {
     "reply": {
       "summary": "  alpha's deploy failed: fix the release, then unblock the <DIRTY> lock-file PR.  ",
       "order": [
@@ -1054,24 +1054,7 @@
       ],
       "extra": "ignored"
     },
-    "model": "deepseek-flash",
-    "usage": {
-      "prompt_tokens": 12345,
-      "prompt_cache_hit_tokens": 2345,
-      "completion_tokens": 1234567
-    },
-    "balance": {
-      "is_available": true,
-      "balance_infos": [
-        {
-          "currency": "CNY",
-          "total_balance": "100.00"
-        },
-        {
-          "currency": "USD",
-          "total_balance": "0.42"
-        }
-      ]
-    }
+    "prompt_tokens": 12345,
+    "completion_tokens": 1234567
   }
 }

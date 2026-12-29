@@ -19,7 +19,7 @@ It was Python until November 2026, and was ported with no visible change
 
 **Status: working.** It authenticates, lists every repository, fetches detail
 for them with batched GraphQL queries, runs deterministic checks, asks
-DeepSeek to triage the results, and emails a digest.
+a model on Bedrock to triage the results, and emails a digest.
 
 ## Commands
 
@@ -53,7 +53,7 @@ make url       # says there's none: it's a scheduled function
 ### Output ([Go port](docs/design.md#the-go-port))
 
 - **`testdata/golden` pins every visible output**: digest subject, text and
-  HTML, the DeepSeek prompt, the GraphQL query, the state document. The Python
+  HTML, the model's prompt, the GraphQL query, the state document. The Python
   wrote them; nothing regenerates them now. A change to one of those outputs
   edits its golden file in the same PR, deliberately, and the PR says so.
 - Output formatting goes through `internal/pyfmt` (`repr` for quoted titles,
@@ -81,8 +81,7 @@ make url       # says there's none: it's a scheduled function
   values; never put one on a command line.
 - `settings.Secret()` reads the environment, then `.env`, then Parameter Store,
   and a secret the store lacks is an error. Never commit a filled-in `.env`.
-- `DEEPSEEK-API-KEY` and `DIGEST-EMAIL-TO` are optional. `DIGEST-EMAIL-TO` must
-  be plain ASCII.
+- `DIGEST-EMAIL-TO` is optional, and must be plain ASCII.
 
 ### Checks ([checks](docs/checks.md))
 
@@ -116,12 +115,15 @@ make url       # says there's none: it's a scheduled function
   findings that goes in is the set that comes out.**
 - Suggestions are never totalled, never in the subject line, and **never
   written to state**.
-- Never send file paths of an alert, or workflow contents, to DeepSeek. It is
-  China-hosted and may train on inputs. A finding whose detail names files
-  sets `PromptDetail`, which the prompt sends instead (`standard.drift`). Use `deepseek-flash`, not the
-  `deepseek-chat` alias.
+- Never send file paths of an alert, or workflow contents, to the model.
+  A finding whose detail names files sets `PromptDetail`, which the prompt sends
+  instead (`standard.drift`).
+- **The model is a gpt-oss one on Bedrock in London**, named once in
+  `terraform/locals.tf`. aws-landingzone's boundary allows no other, and
+  `internal/llm` needs its price
+  ([model](docs/design.md#gpt-oss-on-bedrock)).
 - **Secret types, secret names, Dependabot packages and advisory ids never go to
-  DeepSeek or into a title**: they are `Detail` only
+  the model or into a title**: they are `Detail` only
   ([alerts](docs/checks.md#security-alerts-and-secret-age)). A secret scanning
   alert is parsed as type and date alone, requested with `hide_secret=true`.
   A repository with one open sends no file contents or finding details.
@@ -179,7 +181,8 @@ proposes undoing one.
   `model.Now`, frozen where an age matters; `fetch.Sleep` replaced so retries
   don't wait.
 - HTTP is faked with an `http.RoundTripper` on the `*http.Client` every call
-  takes. `DEEPSEEK_API_KEY` is unset unless a test switches triage on.
+  takes. `TRIAGE_MODEL` is unset unless a test switches triage on, and
+  then `llm.Converse` is replaced.
 - **The test RSA key is generated in process.** Never commit a PEM, even a
   throwaway, to a public repo (gitleaks flags even a fake `BEGIN PRIVATE KEY`).
 

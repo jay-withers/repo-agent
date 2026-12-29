@@ -1,63 +1,64 @@
 package llm
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/jay-withers/repo-agent/internal/fetch"
 	"github.com/jay-withers/repo-agent/internal/model"
 	"github.com/jay-withers/repo-agent/internal/settings"
 )
 
-func isolate(t *testing.T, key string) {
+const modelID = "openai.gpt-oss-120b-1:0"
+
+func isolate(t *testing.T, triageModel string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	t.Setenv("SSM_PARAMETER_PREFIX", "")
-	t.Setenv("DEEPSEEK_API_KEY", key)
+	t.Setenv("TRIAGE_MODEL", triageModel)
 	settings.Reset()
-	restore := fetch.Sleep
-	fetch.Sleep = func(time.Duration) {}
-	t.Cleanup(func() { settings.Reset(); fetch.Sleep = restore })
+	t.Cleanup(settings.Reset)
 }
 
-type deepseek struct {
-	content  string
-	finish   string
-	status   int
-	balance  any
-	requests int
+// answers replaces the model, and counts how often it is asked.
+func answers(t *testing.T, answer Answer, err error) *int {
+	t.Helper()
+	calls := 0
+	restore := Converse
+	t.Cleanup(func() { Converse = restore })
+	Converse = func(context.Context, string, string, string, int32) (Answer, error) {
+		calls++
+		return answer, err
+	}
+	return &calls
 }
 
-func (d *deepseek) RoundTrip(req *http.Request) (*http.Response, error) {
-	d.requests++
-	respond := func(code int, body any) (*http.Response, error) {
-		data, _ := json.Marshal(body)
-		return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+// fakeBedrock points the SDK at a local server, and away from the developer's own profile.
+func fakeBedrock(t *testing.T, status int, reply string) *string {
+	t.Helper()
+	asked := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = r.URL.Path + " " + string(body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	for name, value := range map[string]string{
+		"AWS_ENDPOINT_URL": srv.URL, "AWS_REGION": "eu-west-2", "AWS_PROFILE": "", "AWS_DEFAULT_PROFILE": "",
+		"AWS_ENDPOINT_URL_BEDROCK_RUNTIME": "", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "", "AWS_BEARER_TOKEN_BEDROCK": "",
+		"AWS_CONFIG_FILE": os.DevNull, "AWS_SHARED_CREDENTIALS_FILE": os.DevNull, "AWS_EC2_METADATA_DISABLED": "true",
+		"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_SESSION_TOKEN": "",
+	} {
+		t.Setenv(name, value)
 	}
-	if strings.HasSuffix(req.URL.Path, "/user/balance") {
-		if d.balance == nil {
-			return respond(500, map[string]any{})
-		}
-		return respond(200, d.balance)
-	}
-	if d.status != 0 {
-		return respond(d.status, map[string]any{})
-	}
-	finish := d.finish
-	if finish == "" {
-		finish = "stop"
-	}
-	return respond(200, map[string]any{
-		"choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"content": d.content}}},
-		"usage":   map[string]any{"prompt_tokens": 1000, "completion_tokens": 10},
-	})
+	settings.Reset()
+	return &asked
 }
 
 var findings = []model.Finding{
@@ -68,111 +69,111 @@ var findings = []model.Finding{
 
 var repos = []model.RepoSnapshot{{FullName: "o/a"}, {FullName: "o/b"}}
 
-func TestTriageIsOffWithoutAKey(t *testing.T) {
+func TestTriageIsOffWithoutAModel(t *testing.T) {
 	isolate(t, "")
-	ds := &deepseek{}
-	out, _ := Triage(&http.Client{Transport: ds}, findings, repos)
-	if len(out.Findings) != 3 || out.Usage != nil || ds.requests != 0 {
-		t.Errorf("got %+v after %d requests", out, ds.requests)
+	calls := answers(t, Answer{}, nil)
+	if out := Triage(findings, repos); len(out.Findings) != 3 || out.Usage != nil || *calls != 0 {
+		t.Errorf("got %+v after %d calls", out, *calls)
 	}
-	if out, _ := Triage(&http.Client{Transport: ds}, nil, repos); len(out.Findings) != 0 || ds.requests != 0 {
-		t.Error("nothing to triage asks nothing")
+	if err := Ping(); err != nil || *calls != 0 {
+		t.Errorf("ping: %v after %d calls", err, *calls)
+	}
+}
+
+func TestNothingToTriageAsksNothing(t *testing.T) {
+	isolate(t, modelID)
+	calls := answers(t, Answer{}, nil)
+	if out := Triage(nil, repos); len(out.Findings) != 0 || out.Usage != nil || *calls != 0 {
+		t.Errorf("got %+v after %d calls", out, *calls)
 	}
 }
 
 func TestTriageReordersButNeverDrops(t *testing.T) {
-	isolate(t, "sk")
-	ds := &deepseek{content: `{"summary": " s ", "order": ["` + findings[2].ID() + `", "made-up"], "themes": ["t"],
-		"suggestions": [{"repo": "o/zz", "text": "x"}, {"text": "estate"}, {"repo": "o/a", "text": " "}]}`,
-		balance: map[string]any{"balance_infos": []any{map[string]any{"currency": "USD", "total_balance": json.Number("12.5")}}}}
-	out, _ := Triage(&http.Client{Transport: ds}, findings, repos)
+	isolate(t, modelID)
+	answers(t, Answer{StopReason: "end_turn", PromptTokens: 1000, CompletionTokens: 10,
+		Text: `{"summary": " s ", "order": ["` + findings[2].ID() + `", "made-up"], "themes": ["t"],
+		"suggestions": [{"repo": "o/zz", "text": "x"}, {"text": "estate"}, {"repo": "o/a", "text": " "}]}`}, nil)
+	out := Triage(findings, repos)
 	if len(out.Findings) != 3 || out.Findings[0].Check != "three" || out.Findings[1].Check != "one" {
 		t.Errorf("order %v", out.Findings)
 	}
 	if out.Summary != "s" || len(out.Suggestions) != 1 || out.Suggestions[0].Text != "estate" {
 		t.Errorf("summary %q suggestions %v", out.Summary, out.Suggestions)
 	}
-	if out.Usage == nil || *out.Usage.BalanceUSD != "12.5" || out.Usage.CacheMissTokens != 1000 {
+	if out.Usage == nil || out.Usage.Failed || out.Usage.PromptTokens != 1000 {
 		t.Errorf("usage %+v", out.Usage)
 	}
 }
 
-func TestALowBalanceIsFlagged(t *testing.T) {
-	for balance, low := range map[string]bool{"0.42": true, "0.99": true, "1.00": false, "12.5": false, "n/a": false} {
-		isolate(t, "sk")
-		ds := &deepseek{content: `{}`,
-			balance: map[string]any{"balance_infos": []any{map[string]any{"currency": "USD", "total_balance": balance}}}}
-		out, _ := Triage(&http.Client{Transport: ds}, findings, repos)
-		if out.Usage == nil || out.Usage.LowBalance != low {
-			t.Errorf("$%s: usage %+v, want low=%v", balance, out.Usage, low)
+func TestTriageFailureKeepsTheFindingsAndSaysSo(t *testing.T) {
+	cases := map[string]struct {
+		answer Answer
+		err    error
+		logged string
+	}{
+		"truncated": {Answer{Text: "{", StopReason: "max_tokens"}, nil, "10000-token cap"},
+		"filtered":  {Answer{Text: `{}`, StopReason: "content_filtered"}, nil, "stopped early: content_filtered"},
+		"invalid":   {Answer{Text: `{"summary": 3}`, StopReason: "end_turn"}, nil, "summary is not a string"},
+		"empty":     {Answer{StopReason: "end_turn"}, nil, "not a JSON object"},
+		"denied":    {Answer{}, errors.New("AccessDeniedException"), "AccessDeniedException"},
+	}
+	for name, c := range cases {
+		isolate(t, modelID)
+		answers(t, c.answer, c.err)
+		out := Triage(findings, repos)
+		if len(out.Findings) != 3 || out.Summary != "" || out.Usage == nil || !out.Usage.Failed || out.Usage.Model != modelID {
+			t.Errorf("%s: %+v usage %+v", name, out, out.Usage)
+		}
+		if _, _, err := ask(modelID, "p"); err == nil || !strings.Contains(err.Error(), c.logged) {
+			t.Errorf("%s: error %v", name, err)
 		}
 	}
 }
 
-func TestALowBalanceIsReadWhenTheCallFailsOrThereIsNothingToTriage(t *testing.T) {
-	low := map[string]any{"balance_infos": []any{map[string]any{"currency": "USD", "total_balance": "0.00"}}}
-	isolate(t, "sk")
-	out, _ := Triage(&http.Client{Transport: &deepseek{status: 402, balance: low}}, findings, repos)
-	if len(out.Findings) != 3 || out.Summary != "" || out.Usage == nil || !out.Usage.LowBalance ||
-		*out.Usage.BalanceUSD != "0.00" || out.Usage.Model != "" {
-		t.Errorf("a 402: %+v usage %+v", out, out.Usage)
+func TestConverseSendsThePromptAndReadsTheReply(t *testing.T) {
+	isolate(t, modelID)
+	asked := fakeBedrock(t, 200, `{"output": {"message": {"role": "assistant", "content": [
+		{"reasoningContent": {"reasoningText": {"text": "hmm"}}}, {"text": "{\"summary\":"}, {"text": " \"s\"}"}]}},
+		"stopReason": "end_turn", "usage": {"inputTokens": 12, "outputTokens": 34, "totalTokens": 46}, "metrics": {"latencyMs": 1}}`)
+	got, err := Converse(context.Background(), modelID, "SYSTEM", "PROMPT", 10_000)
+	if want := (Answer{Text: `{"summary": "s"}`, StopReason: "end_turn", PromptTokens: 12, CompletionTokens: 34}); err != nil || got != want {
+		t.Errorf("got %+v %v", got, err)
 	}
-	isolate(t, "sk")
-	out, _ = Triage(&http.Client{Transport: &deepseek{balance: low}}, nil, repos)
-	if out.Usage == nil || !out.Usage.LowBalance {
-		t.Errorf("no findings: usage %+v", out.Usage)
-	}
-}
-
-func TestTriageFailureKeepsTheFindings(t *testing.T) {
-	cases := map[string]*deepseek{
-		"truncated":   {content: "{", finish: "length"},
-		"invalid":     {content: `{"summary": 3}`},
-		"not json":    {content: "```json"},
-		"server down": {status: 500},
-	}
-	for name, ds := range cases {
-		isolate(t, "sk")
-		out, _ := Triage(&http.Client{Transport: ds}, findings, repos)
-		if len(out.Findings) != 3 || out.Summary != "" || out.Usage != nil {
-			t.Errorf("%s: %+v", name, out)
+	for _, want := range []string{"/model/" + modelID + "/converse ", `"system":[{"text":"SYSTEM"}]`, `"content":[{"text":"PROMPT"}]`,
+		`"role":"user"`, `"maxTokens":10000`, `"temperature":0.2`, `"additionalModelRequestFields":{"reasoning_effort":"low"}`} {
+		if !strings.Contains(*asked, want) {
+			t.Errorf("%s is not in the request: %s", want, *asked)
 		}
 	}
 }
 
-func TestTriageWithAMissingBalanceStillReports(t *testing.T) {
-	isolate(t, "sk")
-	ds := &deepseek{content: `{}`}
-	if out, _ := Triage(&http.Client{Transport: ds}, findings, repos); out.Usage == nil || out.Usage.BalanceUSD != nil {
-		t.Errorf("usage %+v", out.Usage)
+func TestPingFailsWhenTheModelMayNotBeCalled(t *testing.T) {
+	isolate(t, modelID)
+	asked := fakeBedrock(t, 403, `{"message": "not authorized to perform: bedrock:InvokeModel"}`)
+	if err := Ping(); err == nil || !strings.Contains(err.Error(), "not authorized") {
+		t.Errorf("got %v", err)
 	}
-	ds.balance = map[string]any{"balance_infos": []any{map[string]any{"currency": "CNY", "total_balance": "1"}}}
-	if out, _ := Triage(&http.Client{Transport: ds}, findings, repos); out.Usage.BalanceUSD != nil {
-		t.Error("no USD entry, no balance")
-	}
-}
-
-func TestABrokenKeyFailsTheRun(t *testing.T) {
-	isolate(t, "")
-	t.Setenv("SSM_PARAMETER_PREFIX", "/repo-agent/test")
-	settings.Reset()
-	restore := settings.ParameterGetter
-	t.Cleanup(func() { settings.ParameterGetter = restore })
-	settings.ParameterGetter = func(context.Context, string) (string, bool, error) {
-		return "", false, errors.New("401")
-	}
-	if _, err := Triage(&http.Client{Transport: &deepseek{}}, findings, repos); err == nil {
-		t.Error("a credential that cannot read the key must not look like no key")
+	if !strings.Contains(*asked, `"maxTokens":1`) || strings.Contains(*asked, `"maxTokens":10`) {
+		t.Errorf("a ping asks for one token: %s", *asked)
 	}
 }
 
-func TestBalanceIsPythonsStr(t *testing.T) {
-	cases := map[string]string{"5.10": "5.1", "5.0": "5.0", "5": "5", "1234567.0": "1234567.0", "0.00001": "1e-05",
-		"1e16": "1e+16", "0.0001": "0.0001", "1e2": "100.0", "-0.5": "-0.5", "99999999999999999.0": "1e+17"}
-	for in, want := range cases {
-		if got := pyNumber(json.Number(in)); got != want {
-			t.Errorf("%s: %s, want %s", in, got, want)
-		}
+func TestAnUnusableAWSConfigurationIsAnError(t *testing.T) {
+	isolate(t, modelID)
+	fakeBedrock(t, 200, `{}`)
+	t.Setenv("AWS_PROFILE", "missing")
+	if err := Ping(); err == nil {
+		t.Error("a profile that does not exist is an error")
+	}
+}
+
+func TestUsageCostsAKnownModelOnly(t *testing.T) {
+	answer := Answer{PromptTokens: 1_000_000, CompletionTokens: 2_000_000}
+	if u := Usage(modelID, answer); u.CostUSD == nil || *u.CostUSD < 2.0899 || *u.CostUSD > 2.0901 {
+		t.Errorf("usage %+v", u)
+	}
+	if u := Usage("other", answer); u.CostUSD != nil || u.CompletionTokens != 2_000_000 {
+		t.Errorf("a model with no price has no cost: %+v", u)
 	}
 }
 
@@ -192,32 +193,6 @@ func TestParseReplyValidation(t *testing.T) {
 	r, err := ParseReply(`{"summary": "` + strings.Repeat("é", 2000) + `", "unknown": 1, "suggestions": [{"repo": "o/a", "text": "t"}]}`)
 	if err != nil || r.Suggestions[0].Repo != "o/a" {
 		t.Errorf("got %+v %v", r, err)
-	}
-}
-
-func TestIsPeak(t *testing.T) {
-	cases := map[string]bool{
-		"2026-11-30T07:00:00Z": true,  // Monday, second window
-		"2026-11-30T02:00:00Z": true,  // Monday, first window
-		"2026-11-30T04:00:00Z": false, // between
-		"2026-11-30T10:00:00Z": false, // window end is exclusive
-		"2026-11-29T07:00:00Z": false, // Sunday
-		"2026-11-28T07:00:00Z": false, // Saturday
-	}
-	for at, want := range cases {
-		moment, _ := time.Parse(time.RFC3339, at)
-		if IsPeak(moment) != want {
-			t.Errorf("%s: want %v", at, want)
-		}
-	}
-}
-
-func TestUsageCostsPeakAtDouble(t *testing.T) {
-	raw := map[string]any{"prompt_tokens": 1_000_000, "prompt_cache_hit_tokens": 400_000, "completion_tokens": 1_000_000}
-	off := Usage(raw, "m", time.Date(2026, 11, 29, 7, 0, 0, 0, time.UTC))
-	peak := Usage(raw, "m", time.Date(2026, 11, 30, 7, 0, 0, 0, time.UTC))
-	if off.CacheMissTokens != 600_000 || *off.CostUSD < 0.6911 || *off.CostUSD > 0.6913 || !peak.Peak || *peak.CostUSD < 2**off.CostUSD-1e-9 {
-		t.Errorf("off %+v (%v), peak %v", off, *off.CostUSD, *peak.CostUSD)
 	}
 }
 

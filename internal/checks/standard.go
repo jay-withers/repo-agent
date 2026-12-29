@@ -103,7 +103,7 @@ func StandardDrift(s model.RepoSnapshot) []model.Finding {
 		strings.Join(named, "; ")+more+". factory's `make standard-check` lists every one, "+
 			"and its docs/repo-standard.md says what each rule asks for.",
 		s.URL, nil)
-	// The detail names files, jobs and module sources, which never go to DeepSeek.
+	// The detail names files, jobs and module sources, which never go to the model.
 	f[0].PromptDetail = model.Ptr(strings.Join(counted, ", ") + ". factory's `make standard-check` lists them.")
 	return f
 }
