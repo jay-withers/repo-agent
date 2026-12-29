@@ -21,3 +21,4 @@ jobs:
       environment: dev
       cloud: aws
       drift: true
+    secrets: inherit

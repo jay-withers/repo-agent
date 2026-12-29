@@ -28,6 +28,7 @@ jobs:
     with:
       environment: dev
       cloud: aws
+    secrets: inherit
 
   # Required check: the shared workflow's gate covers only what runs inside it.
   # Skipped counts as success, so a PR touching no Terraform passes.

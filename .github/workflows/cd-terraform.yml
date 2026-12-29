@@ -26,3 +26,4 @@ jobs:
       cloud: aws
       apply: ${{ github.event_name == 'workflow_dispatch' }}
       apply-on-merge: true
+    secrets: inherit

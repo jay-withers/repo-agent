@@ -9,7 +9,7 @@ variable "environment" {
 }
 
 variable "alert_email_address" {
-  description = "Where a failed run is emailed. From TF_VAR_alert_email_address (a GitHub environment variable in CI), never a committed tfvars: this repository is public."
+  description = "Where a failed run is emailed. From TF_VAR_alert_email_address (a GitHub environment secret in CI), never a committed tfvars: this repository is public."
   type        = string
   sensitive   = true
 }
