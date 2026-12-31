@@ -36,6 +36,14 @@ var standardExceptions = map[string]map[string]string{
 	"azure-landingzone": {
 		"tf-standards-script": "one directory per component (Roots that differ on purpose)",
 	},
+	"aws-landingzone": {
+		"tf-required-version": "S3 state locking needs 1.11 (Terraform repos)",
+		"tf-provider-version": "pinned exactly for the HashiCorp freeze (Terraform repos)",
+	},
+	"repo-agent": {
+		"tf-required-version": "S3 state locking needs 1.11 (Terraform repos)",
+		"tf-provider-version": "pinned exactly for the HashiCorp freeze (Terraform repos)",
+	},
 }
 
 var (

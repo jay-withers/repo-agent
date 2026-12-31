@@ -372,6 +372,8 @@ func TestStandardExemptionTableMirrorsFactory(t *testing.T) {
 		"toolchain":         {"files:mise.toml": true, "files:mise.lock": true},
 		"renovate":          {"renovate-extends": true},
 		"azure-landingzone": {"tf-standards-script": true},
+		"aws-landingzone":   {"tf-required-version": true, "tf-provider-version": true},
+		"repo-agent":        {"tf-required-version": true, "tf-provider-version": true},
 	}
 	for repo, rules := range want {
 		for rule := range rules {
