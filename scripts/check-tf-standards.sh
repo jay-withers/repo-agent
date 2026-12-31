@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
-# Enforces that `locals`, `variable`, `output`, `data`, and `terraform`/
-# `provider` blocks live in a file whose name starts with the matching
-# keyword — locals.tf, variables.tf, outputs.tf, data.tf, versions.tf (for
-# both `terraform{}` and `provider{}` - versions.tf is the name HashiCorp's
-# own "Standard Module Structure" doc uses for the terraform{}/
-# required_providers block, extended here to provider blocks too so all three
-# stay together), or a topic-scoped variant of any of them (e.g.
-# outputs.network.tf, data.state.tf). TFLint's
-# terraform_standard_module_structure rule covers variables.tf/outputs.tf but
-# hardcodes those exact filenames (no topic-scoped variants, no
-# locals/data/versions support), so this replaces it entirely.
+# Like tflint's terraform_standard_module_structure, but allows topic-scoped
+# files (outputs.network.tf) and covers locals, data and versions too.
 set -euo pipefail
 
 violations=0
